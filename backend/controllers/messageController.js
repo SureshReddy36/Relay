@@ -26,17 +26,17 @@ const sendMessage = asyncHandler(async (req, res) => {
 
   if (!chatId) { res.status(400); throw new Error('chatId is required'); }
 
-  const chat = await Chat.findById(chatId).populate('users', 'role username');
+  const chat = await Chat.findById(chatId);
   if (!chat) { res.status(404); throw new Error('Chat not found'); }
-  if (!chat.users.some(u => u._id.toString() === req.user._id.toString())) { res.status(403); throw new Error('Not a member of this chat'); }
+  if (!chat.users.some(u => u.toString() === req.user._id.toString())) { res.status(403); throw new Error('Not a member of this chat'); }
 
   // Block story replies to official relay_bot Moments at the API level
   if (clientMessageType === 'story_reply' || req.body.storyData) {
     const { getRelayBotId } = require('../utils/botHelper');
     const relayBotId = getRelayBotId();
-    const isTargetingRelayBot = chat.users.some(
-      u => (relayBotId && u._id.toString() === relayBotId.toString()) || (u.role === 'system_bot' && u.username === 'relay_bot')
-    );
+    const isTargetingRelayBot =
+      (relayBotId && chat.users.some(u => u.toString() === relayBotId.toString())) ||
+      Boolean(await User.exists({ _id: { $in: chat.users }, role: 'system_bot', username: 'relay_bot' }));
     if (isTargetingRelayBot && req.user._id.toString() !== relayBotId?.toString()) {
       res.status(403);
       throw new Error('Replies are disabled for official Relay Moments');

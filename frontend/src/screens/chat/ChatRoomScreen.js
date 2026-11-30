@@ -410,11 +410,11 @@ export default function ChatRoomScreen({ route, navigation }) {
   useFocusEffect(
     useCallback(() => {
       joinChat(chat._id);
+      clearUnread(chat._id);
+      markRead(chat._id, user?._id);
+      useChatStore.getState().selectChat(chat);
       const runDeferred = () => {
         fetchMessages(chat._id);
-        clearUnread(chat._id);
-        markRead(chat._id, user?._id);
-        useChatStore.getState().selectChat(chat);
       };
       if (typeof requestIdleCallback === 'function') {
         requestIdleCallback(runDeferred);
