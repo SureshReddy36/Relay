@@ -7,6 +7,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import { Colors } from '../../theme/colors';
+import VerifiedBadge, { isVerifiedBot } from '../../components/VerifiedBadge';
 import api from '../../services/api';
 import useChatStore from '../../store/useChatStore';
 import useAuthStore from '../../store/useAuthStore';
@@ -137,7 +138,10 @@ export default function NewChatScreen({ navigation }) {
                 </LinearGradient>
               )}
               <View style={{ flex: 1 }}>
-                <Text style={styles.displayName}>{user.displayName || user.username}</Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                  <Text style={styles.displayName} numberOfLines={1}>{user.displayName || user.username}</Text>
+                  {isVerifiedBot(user) && <VerifiedBadge size={15} />}
+                </View>
                 <Text style={styles.username}>@{user.username}</Text>
               </View>
 

@@ -37,14 +37,16 @@ const TabBarIcon = ({ name, color, badge, isDot }) => (
 
 export default function TabNavigator() {
   const unreadCounts = useChatStore(s => s.unreadCounts);
-  const totalUnread  = Object.values(unreadCounts).filter(count => count > 0).length;
-  const { user }       = useAuthStore();
+  const totalUnread = Object.values(unreadCounts).filter(count => count > 0).length;
+  const user = useAuthStore(s => s.user);
+  const savedAccounts = useAuthStore(s => s.savedAccounts);
+  const switchAccount = useAuthStore(s => s.switchAccount);
+  const logout = useAuthStore(s => s.logout);
   const [unseenStoriesCount, setUnseenStoriesCount] = React.useState(0);
   const [showAccManager, setShowAccManager] = React.useState(false);
   const [hasOtherUnread, setHasOtherUnread] = React.useState(false);
   const [otherAccountsUnreadData, setOtherAccountsUnreadData] = React.useState({});
-  const { savedAccounts, switchAccount, logout } = useAuthStore();
-  const insets       = useSafeAreaInsets();
+  const insets = useSafeAreaInsets();
   const lastSettingsPressRef = React.useRef(0);
   const settingsTapTimeoutRef = React.useRef(null);
   const navigation = useNavigation();
@@ -58,7 +60,7 @@ export default function TabNavigator() {
       setOtherAccountsUnreadData({});
       return;
     }
-    
+
     let anyUnread = false;
     let unreadDataObj = {};
     for (const acc of _savedAccounts || []) {
@@ -66,7 +68,7 @@ export default function TabNavigator() {
       if (acc.user._id === _user?._id) continue;
       try {
         const res = await api.get('/chats', { headers: { Authorization: `Bearer ${acc.token}` }, ignore401: true });
-        
+
         let chatsCount = 0;
         let msgsCount = 0;
         res.data.chats.forEach(c => {
@@ -114,17 +116,24 @@ export default function TabNavigator() {
         });
       });
       setUnseenStoriesCount(count);
-    } catch (_) {}
+    } catch (_) { }
   }, [user]);
 
   React.useEffect(() => {
-    fetchUnseenStories();
-    checkOtherAccountsUnread();
+    const initPoll = () => {
+      fetchUnseenStories();
+      checkOtherAccountsUnread();
+    };
+    if (typeof requestIdleCallback === 'function') {
+      requestIdleCallback(initPoll);
+    } else {
+      setTimeout(initPoll, 50);
+    }
     const interval = setInterval(() => {
       fetchUnseenStories();
       checkOtherAccountsUnread();
     }, 30000); // Poll every 30s as fallback
-    
+
     const socket = getSocket();
     if (socket) {
       socket.on('new_story', fetchUnseenStories);
@@ -134,7 +143,7 @@ export default function TabNavigator() {
     const appSub = AppState.addEventListener('change', next => {
       if (next === 'active') checkOtherAccountsUnread();
     });
-    
+
     return () => {
       clearInterval(interval);
       if (socket) {
@@ -153,116 +162,117 @@ export default function TabNavigator() {
     <>
       <Tab.Navigator
         tabBarPosition="bottom"
-      screenOptions={{
-        animationEnabled: false,
-        swipeEnabled: true,
-        tabBarShowIcon: true,
-        tabBarActiveTintColor:   Colors.primary,
-        tabBarInactiveTintColor: Colors.dark.muted,
-        tabBarLabelStyle: styles.tabLabel,
-        tabBarIconStyle: { width: 24, height: 24, alignItems: 'center', justifyContent: 'center' },
-        tabBarIndicatorStyle: { height: 0 },
-        tabBarStyle: {
-          backgroundColor:  Colors.dark.card,
-          borderTopColor:   Colors.dark.border,
-          borderTopWidth:   1,
-          height:           tabBarHeight,
-          paddingBottom:    (insets.bottom || 8) + (isSmall ? 2 : 6),
-          paddingTop:       isSmall ? 6 : 10,
-        },
-      }}
-    >
-      <Tab.Screen
-        name="Chats"
-        component={ChatsListScreen}
-        options={{
-          title: 'Relay',
-          tabBarLabel: 'Chats',
-          tabBarIcon: ({ focused, color }) => (
-            <TabBarIcon
-              name={focused ? 'chatbubbles' : 'chatbubbles-outline'}
-              color={color}
-              badge={totalUnread}
-            />
-          ),
+        screenOptions={{
+          animationEnabled: true,
+          swipeEnabled: true,
+          lazy: true,
+          tabBarShowIcon: true,
+          tabBarActiveTintColor: Colors.primary,
+          tabBarInactiveTintColor: Colors.dark.muted,
+          tabBarLabelStyle: styles.tabLabel,
+          tabBarIconStyle: { width: 24, height: 24, alignItems: 'center', justifyContent: 'center' },
+          tabBarIndicatorStyle: { height: 0 },
+          tabBarStyle: {
+            backgroundColor: Colors.dark.card,
+            borderTopColor: Colors.dark.border,
+            borderTopWidth: 1,
+            height: tabBarHeight,
+            paddingBottom: (insets.bottom || 8) + (isSmall ? 2 : 6),
+            paddingTop: isSmall ? 6 : 10,
+          },
         }}
-      />
-      <Tab.Screen
-        name="Stories"
-        component={StoriesScreen}
-        options={{
-          tabBarLabel: 'Moments',
-          tabBarIcon: ({ focused, color }) => (
-            <TabBarIcon
-              name={focused ? 'sparkles' : 'sparkles-outline'}
-              color={color}
-              badge={unseenStoriesCount}
-            />
-          ),
-        }}
-      />
-      <Tab.Screen
-        name="Settings"
-        component={SettingsScreen}
-        listeners={{
-          tabPress: (e) => {
-            const now = Date.now();
-            if (now - lastSettingsPressRef.current < 400) {
-              // Double tap detected
-              const { user: currentUser, savedAccounts, switchAccount } = useAuthStore.getState();
-              if (currentUser && Array.isArray(savedAccounts)) {
-                const validAccounts = savedAccounts.filter(a => a?.user?._id);
-                const otherAccounts = validAccounts.filter(a => String(a.user._id) !== String(currentUser._id));
-                if (otherAccounts.length > 0) {
-                  switchAccount(otherAccounts[0].user._id);
-                  navigation.navigate('Chats');
+      >
+        <Tab.Screen
+          name="Chats"
+          component={ChatsListScreen}
+          options={{
+            title: 'Relay',
+            tabBarLabel: 'Chats',
+            tabBarIcon: ({ focused, color }) => (
+              <TabBarIcon
+                name={focused ? 'chatbubbles' : 'chatbubbles-outline'}
+                color={color}
+                badge={totalUnread}
+              />
+            ),
+          }}
+        />
+        <Tab.Screen
+          name="Stories"
+          component={StoriesScreen}
+          options={{
+            tabBarLabel: 'Moments',
+            tabBarIcon: ({ focused, color }) => (
+              <TabBarIcon
+                name={focused ? 'sparkles' : 'sparkles-outline'}
+                color={color}
+                badge={unseenStoriesCount}
+              />
+            ),
+          }}
+        />
+        <Tab.Screen
+          name="Settings"
+          component={SettingsScreen}
+          listeners={{
+            tabPress: (e) => {
+              const now = Date.now();
+              if (now - lastSettingsPressRef.current < 400) {
+                // Double tap detected
+                const { user: currentUser, savedAccounts, switchAccount } = useAuthStore.getState();
+                if (currentUser && Array.isArray(savedAccounts)) {
+                  const validAccounts = savedAccounts.filter(a => a?.user?._id);
+                  const otherAccounts = validAccounts.filter(a => String(a.user._id) !== String(currentUser._id));
+                  if (otherAccounts.length > 0) {
+                    switchAccount(otherAccounts[0].user._id);
+                    navigation.navigate('Tabs', { screen: 'Chats' });
+                  }
                 }
               }
+              lastSettingsPressRef.current = now;
+            },
+            tabLongPress: (e) => {
+              setShowAccManager(true);
             }
-            lastSettingsPressRef.current = now;
-          },
-          tabLongPress: (e) => {
-            setShowAccManager(true);
-          }
-        }}
-        options={{
-          tabBarIcon: ({ focused, color }) => {
-            if (user?.profilePicture) {
+          }}
+          options={{
+            tabBarIcon: ({ focused, color }) => {
+              if (user?.profilePicture) {
+                return (
+                  <View style={[styles.profileTabWrap, focused && styles.profileTabWrapFocused]}>
+                    <Image source={{ uri: user.profilePicture }} style={styles.profileTabImg} />
+                    {hasOtherUnread && <View style={styles.dotBadge} />}
+                  </View>
+                );
+              }
               return (
                 <View style={[styles.profileTabWrap, focused && styles.profileTabWrapFocused]}>
-                  <Image source={{ uri: user.profilePicture }} style={styles.profileTabImg} />
+                  <View style={[styles.profileTabImg, { backgroundColor: Colors.primary, alignItems: 'center', justifyContent: 'center' }]}>
+                    <Text style={{ color: '#FFF', fontSize: 12, fontWeight: '700' }}>
+                      {(user?.displayName || user?.username || '?').charAt(0).toUpperCase()}
+                    </Text>
+                  </View>
                   {hasOtherUnread && <View style={styles.dotBadge} />}
                 </View>
               );
-            }
-            return (
-              <View style={[styles.profileTabWrap, focused && styles.profileTabWrapFocused]}>
-                <View style={[styles.profileTabImg, { backgroundColor: Colors.primary, alignItems: 'center', justifyContent: 'center' }]}>
-                  <Text style={{ color: '#FFF', fontSize: 12, fontWeight: '700' }}>
-                    {(user?.displayName || user?.username || '?').charAt(0).toUpperCase()}
-                  </Text>
-                </View>
-                {hasOtherUnread && <View style={styles.dotBadge} />}
-              </View>
-            );
-          },
-        }}
-      />
-    </Tab.Navigator>
-      
+            },
+          }}
+        />
+      </Tab.Navigator>
+
       {/* Account Manager Modal */}
       <Modal visible={showAccManager} transparent animationType="slide" onRequestClose={() => setShowAccManager(false)}>
         <TouchableOpacity style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' }} activeOpacity={1} onPress={() => setShowAccManager(false)}>
           <View style={{ backgroundColor: Colors.dark.card, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 24, paddingBottom: (insets.bottom || 24) + 24 }}>
             <View style={{ width: 40, height: 4, backgroundColor: Colors.dark.border, borderRadius: 2, alignSelf: 'center', marginBottom: 20 }} />
             <Text style={{ color: Colors.dark.text, fontSize: 18, fontWeight: '700', marginBottom: 16 }}>Saved Accounts</Text>
-            
+
             {(() => {
               const validAccounts = (Array.isArray(savedAccounts) ? savedAccounts : []).filter(a => a?.user?._id);
               const activeAcc = validAccounts.find(a => String(a.user._id) === String(user?._id));
               const otherAccs = validAccounts.filter(a => String(a.user._id) !== String(user?._id));
               const displayAccounts = activeAcc ? [activeAcc, ...otherAccs] : validAccounts;
-              
+
               return (
                 <>
                   {displayAccounts.map((acc) => (
@@ -303,7 +313,7 @@ export default function TabNavigator() {
                           )}
                         </View>
                       </View>
-                      
+
                       <TouchableOpacity
                         style={{ padding: 8 }}
                         onPress={() => {
@@ -320,7 +330,7 @@ export default function TabNavigator() {
                       </TouchableOpacity>
                     </TouchableOpacity>
                   ))}
-                  
+
                   {validAccounts.length < 3 && (
                     <TouchableOpacity
                       style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 16 }}

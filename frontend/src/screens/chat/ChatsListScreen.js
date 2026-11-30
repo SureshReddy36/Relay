@@ -10,6 +10,7 @@ import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import useChatStore from '../../store/useChatStore';
 import useAuthStore from '../../store/useAuthStore';
+import useStoryStore, { isStoryViewedByUser } from '../../store/useStoryStore';
 import ChatListItem from '../../components/ChatListItem';
 import TabHeader from '../../components/TabHeader';
 import { Colors } from '../../theme/colors';
@@ -19,18 +20,20 @@ import { useAlert } from '../../components/CustomAlert';
 
 export default function ChatsListScreen({ navigation }) {
   const { showAlert } = useAlert();
-  const { chats, fetchChats, isLoadingChats } = useChatStore();
-  const { user } = useAuthStore();
+  const chats = useChatStore(s => s.chats);
+  const fetchChats = useChatStore(s => s.fetchChats);
+  const isLoadingChats = useChatStore(s => s.isLoadingChats);
+  const user = useAuthStore(s => s.user);
   const insets = useSafeAreaInsets();
 
-  const [search, setSearch]           = useState('');
-  const [showSearch, setShowSearch]   = useState(false);
-  const [refreshing, setRefreshing]   = useState(false);
+  const [search, setSearch] = useState('');
+  const [showSearch, setShowSearch] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [selectionMode, setSelectionMode] = useState(false);
-  const [selected, setSelected]       = useState(new Set());
+  const [selected, setSelected] = useState(new Set());
   const [longPressChat, setLongPressChat] = useState(null);
   const [friendRequestsCount, setFriendRequestsCount] = useState(0);
-  const [friendRequests, setFriendRequests]       = useState([]);
+  const [friendRequests, setFriendRequests] = useState([]);
   const [showRequestsModal, setShowRequestsModal] = useState(false);
   const [isLoadingRequests, setIsLoadingRequests] = useState(false);
   const [isFabOpen, setIsFabOpen] = useState(false);
@@ -65,11 +68,20 @@ export default function ChatsListScreen({ navigation }) {
 
   useFocusEffect(
     useCallback(() => {
-      // Silent refresh when switching tabs — no spinner if data already exists
-      fetchChats(true);
-      fetchFriendRequests();
       setSelectionMode(false);
       setSelected(new Set());
+      // Silent refresh deferred until idle — keeps tab/back transitions at 60fps
+      const sync = () => {
+        fetchChats(true);
+        fetchFriendRequests();
+        useStoryStore.getState().pruneExpired();
+        useStoryStore.getState().fetchStories(true);
+      };
+      if (typeof requestIdleCallback === 'function') {
+        requestIdleCallback(sync);
+      } else {
+        setTimeout(sync, 0);
+      }
     }, [])
   );
 
@@ -77,7 +89,9 @@ export default function ChatsListScreen({ navigation }) {
   useEffect(() => {
     if (user && user._id) {
       useChatStore.getState().reset();
+      useStoryStore.getState().reset();
       fetchChats(false);
+      useStoryStore.getState().fetchStories(true);
       fetchFriendRequests();
     }
   }, [user?._id]);
@@ -122,7 +136,7 @@ export default function ChatsListScreen({ navigation }) {
 
   const onRefresh = async () => {
     setRefreshing(true);
-    await fetchChats();
+    await Promise.all([fetchChats(), useStoryStore.getState().fetchStories(true)]);
     setRefreshing(false);
   };
 
@@ -176,7 +190,7 @@ export default function ChatsListScreen({ navigation }) {
       for (const id of idsToToggle) {
         await api.put(`/chats/${id}/pin`);
       }
-      
+
       idsToToggle.forEach(id => {
         if (currentPinned.has(id.toString())) currentPinned.delete(id.toString());
         else currentPinned.add(id.toString());
@@ -202,7 +216,7 @@ export default function ChatsListScreen({ navigation }) {
       for (const id of idsToToggle) {
         await api.put(`/chats/${id}/mute`);
       }
-      
+
       idsToToggle.forEach(id => {
         if (currentMuted.has(id.toString())) currentMuted.delete(id.toString());
         else currentMuted.add(id.toString());
@@ -263,6 +277,27 @@ export default function ChatsListScreen({ navigation }) {
             if (selectionMode) { toggleSelect(item._id); return; }
             setLongPressChat(item);
           }}
+          onAvatarPress={(storyGroup, activeStories) => {
+            if (selectionMode) { toggleSelect(item._id); return; }
+            if (!storyGroup || !activeStories?.length) return;
+            const firstUnviewedIdx = activeStories.findIndex(s => !isStoryViewedByUser(s, user?._id));
+            const initialIndex = firstUnviewedIdx !== -1 ? firstUnviewedIdx : 0;
+            const allMap = useStoryStore.getState().storiesByUser;
+            const othersStories = Object.values(allMap).filter(
+              g => (g.user?._id || g.user)?.toString() !== user?._id?.toString() && g.stories?.length > 0
+            );
+            const targetUid = (storyGroup.user?._id || storyGroup.user)?.toString();
+            const initialUserIndex = othersStories.findIndex(
+              g => (g.user?._id || g.user)?.toString() === targetUid
+            );
+            navigation.navigate('StoryViewer', {
+              stories: activeStories,
+              user: storyGroup.user,
+              initialIndex,
+              allStories: initialUserIndex > -1 ? othersStories : null,
+              initialUserIndex,
+            });
+          }}
         />
       </View>
     </View>
@@ -288,23 +323,23 @@ export default function ChatsListScreen({ navigation }) {
 
         return (
           /* Selection mode header */
-        <View style={[styles.selectionHeader, { paddingTop: (insets.top || StatusBar.currentHeight || 0) + 8 }]}>
-          <TouchableOpacity onPress={cancelSelection} style={styles.iconBtn}>
-            <Ionicons name="close" size={24} color={Colors.dark.text} />
-          </TouchableOpacity>
-          <Text style={styles.selectionCount}>{selected.size}</Text>
-          <View style={styles.selectionActions}>
-            <TouchableOpacity onPress={pinSelected} style={styles.actionBtnHeader} disabled={selected.size === 0}>
-              <MaterialCommunityIcons name={allSelectedArePinned ? "pin-off-outline" : "pin-outline"} size={22} color="#FFF" />
+          <View style={[styles.selectionHeader, { paddingTop: (insets.top || StatusBar.currentHeight || 0) + 8 }]}>
+            <TouchableOpacity onPress={cancelSelection} style={styles.iconBtn}>
+              <Ionicons name="close" size={24} color={Colors.dark.text} />
             </TouchableOpacity>
-            <TouchableOpacity onPress={muteSelected} style={styles.actionBtnHeader} disabled={selected.size === 0}>
-              <MaterialCommunityIcons name={allSelectedAreMuted ? "volume-high" : "volume-off"} size={22} color="#FFF" />
-            </TouchableOpacity>
-            <TouchableOpacity onPress={deleteSelected} style={styles.deleteBtnHeader} disabled={selected.size === 0}>
-              <Ionicons name="trash-outline" size={20} color="#FFF" />
-            </TouchableOpacity>
+            <Text style={styles.selectionCount}>{selected.size}</Text>
+            <View style={styles.selectionActions}>
+              <TouchableOpacity onPress={pinSelected} style={styles.actionBtnHeader} disabled={selected.size === 0}>
+                <MaterialCommunityIcons name={allSelectedArePinned ? "pin-off-outline" : "pin-outline"} size={22} color="#FFF" />
+              </TouchableOpacity>
+              <TouchableOpacity onPress={muteSelected} style={styles.actionBtnHeader} disabled={selected.size === 0}>
+                <MaterialCommunityIcons name={allSelectedAreMuted ? "volume-high" : "volume-off"} size={22} color="#FFF" />
+              </TouchableOpacity>
+              <TouchableOpacity onPress={deleteSelected} style={styles.deleteBtnHeader} disabled={selected.size === 0}>
+                <Ionicons name="trash-outline" size={20} color="#FFF" />
+              </TouchableOpacity>
+            </View>
           </View>
-        </View>
         );
       })() : (
         /* Normal header */
@@ -400,10 +435,10 @@ export default function ChatsListScreen({ navigation }) {
                 <Text style={styles.sheetTitle} numberOfLines={1}>
                   {longPressChat.isGroupChat ? longPressChat.chatName : (longPressChat.users?.find(u => u._id !== user?._id)?.displayName || longPressChat.users?.find(u => u._id !== user?._id)?.username)}
                 </Text>
-                
+
                 <View style={styles.sheetActionsWrap}>
-                  <TouchableOpacity 
-                    style={styles.sheetActionItem} 
+                  <TouchableOpacity
+                    style={styles.sheetActionItem}
                     onPress={async () => {
                       const id = longPressChat._id;
                       setLongPressChat(null);
@@ -442,7 +477,7 @@ export default function ChatsListScreen({ navigation }) {
                         ? (user.mutedChats || []).filter(c => c.toString() !== id.toString())
                         : [...(user.mutedChats || []), id];
                       useAuthStore.getState().updateUser({ mutedChats: updatedMuted });
-                    } catch(e){ showAlert('Error', e.message || 'Failed'); }
+                    } catch (e) { showAlert('Error', e.message || 'Failed'); }
                   }}>
                     <Ionicons name={user?.mutedChats?.some(c => c.toString() === longPressChat._id?.toString()) ? "volume-high-outline" : "volume-mute-outline"} size={20} color={Colors.dark.text} />
                     <Text style={styles.sheetActionLabel}>{user?.mutedChats?.some(c => c.toString() === longPressChat._id?.toString()) ? 'Unmute' : 'Mute'}</Text>
@@ -467,7 +502,7 @@ export default function ChatsListScreen({ navigation }) {
                         ? (user.pinnedChats || []).filter(c => c.toString() !== id.toString())
                         : [...(user.pinnedChats || []), id];
                       useAuthStore.getState().updateUser({ pinnedChats: updatedPinned });
-                    } catch(e){ showAlert('Error', e.message || 'Failed'); }
+                    } catch (e) { showAlert('Error', e.message || 'Failed'); }
                   }}>
                     <Ionicons name={user?.pinnedChats?.some(c => c.toString() === longPressChat._id?.toString()) ? "pin-sharp" : "pin-outline"} size={20} color={Colors.dark.text} />
                     <Text style={styles.sheetActionLabel}>{user?.pinnedChats?.some(c => c.toString() === longPressChat._id?.toString()) ? 'Unpin Chat' : 'Pin Chat'}</Text>
@@ -480,10 +515,10 @@ export default function ChatsListScreen({ navigation }) {
                       longPressChat.groupAdmin?.toString() === user?._id?.toString()
                     );
                     setLongPressChat(null);
-                    
+
                     const title = isGroupAdmin ? 'Clear Chat for Everyone?' : 'Clear Chat?';
                     const msg = isGroupAdmin ? 'This will wipe the chat history for ALL members.' : 'This will hide all current messages in this chat for you.';
-                    
+
                     showAlert(
                       title,
                       msg,
@@ -531,10 +566,10 @@ export default function ChatsListScreen({ navigation }) {
                                   const updatedBlocked = [...(user.blockedUsers || []), targetUser._id];
                                   const updatedFriends = (user.friends || []).filter(id => id.toString() !== targetUser._id.toString());
                                   useAuthStore.getState().updateUser({ blockedUsers: updatedBlocked, friends: updatedFriends });
-                                  
+
                                   // Instantly remove chat from UI
                                   useChatStore.getState().removeChat(chatToDeleteId);
-                                  
+
                                   showAlert('Blocked', 'User has been blocked');
                                 } catch (e) {
                                   showAlert('Error', e.message);
@@ -596,12 +631,12 @@ export default function ChatsListScreen({ navigation }) {
                       <Text style={styles.requestUsername}>@{item.username}</Text>
                     </View>
                     <View style={styles.requestActions}>
-                      <TouchableOpacity 
+                      <TouchableOpacity
                         style={[styles.actionBtn, styles.acceptBtn]}
                         onPress={async () => {
                           try {
                             const { data } = await api.post(`/users/${item._id}/accept-request`);
-                            
+
                             // Update currentUser store locally
                             const currentUser = useAuthStore.getState().user;
                             if (currentUser) {
@@ -629,7 +664,7 @@ export default function ChatsListScreen({ navigation }) {
                       >
                         <Ionicons name="checkmark" size={18} color="#FFF" />
                       </TouchableOpacity>
-                      <TouchableOpacity 
+                      <TouchableOpacity
                         style={[styles.actionBtn, styles.declineBtn]}
                         onPress={async () => {
                           try {
@@ -677,7 +712,7 @@ export default function ChatsListScreen({ navigation }) {
                   <Ionicons name="person-add-outline" size={20} color="#FFF" />
                 </View>
               </TouchableOpacity>
-              
+
               <TouchableOpacity
                 style={styles.fabOptionItem}
                 activeOpacity={0.7}
@@ -768,7 +803,7 @@ const styles = StyleSheet.create({
     padding: 8, backgroundColor: Colors.primary + '20',
     borderRadius: 8, borderWidth: 1, borderColor: Colors.primary + '50',
   },
-  
+
   // FAB Styles
   fabContainer: {
     position: 'absolute',

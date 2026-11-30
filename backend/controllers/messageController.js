@@ -15,7 +15,7 @@ const populateMessage = (query) =>
     .populate('reactions.user', 'username displayName profilePicture')
     .populate({
       path: 'chat',
-      populate: { path: 'users', select: 'username displayName profilePicture isOnline privacy friends pushToken fcmToken' },
+      populate: { path: 'users', select: 'username displayName profilePicture isOnline privacy friends pushToken fcmToken role isVerified' },
     });
 
 // @desc  Send a message
@@ -26,15 +26,29 @@ const sendMessage = asyncHandler(async (req, res) => {
 
   if (!chatId) { res.status(400); throw new Error('chatId is required'); }
 
-  const chat = await Chat.findById(chatId);
+  const chat = await Chat.findById(chatId).populate('users', 'role username');
   if (!chat) { res.status(404); throw new Error('Chat not found'); }
-  if (!chat.users.includes(req.user._id)) { res.status(403); throw new Error('Not a member of this chat'); }
+  if (!chat.users.some(u => u._id.toString() === req.user._id.toString())) { res.status(403); throw new Error('Not a member of this chat'); }
+
+  // Block story replies to official relay_bot Moments at the API level
+  if (clientMessageType === 'story_reply' || req.body.storyData) {
+    const { getRelayBotId } = require('../utils/botHelper');
+    const relayBotId = getRelayBotId();
+    const isTargetingRelayBot = chat.users.some(
+      u => (relayBotId && u._id.toString() === relayBotId.toString()) || (u.role === 'system_bot' && u.username === 'relay_bot')
+    );
+    if (isTargetingRelayBot && req.user._id.toString() !== relayBotId?.toString()) {
+      res.status(403);
+      throw new Error('Replies are disabled for official Relay Moments');
+    }
+  }
 
   // Determine if there is a block active
   let blockActive = false;
   let blockedBy = [];
   if (!chat.isGroupChat) {
-    const otherUserId = chat.users.find(u => u.toString() !== req.user._id.toString());
+    const otherMember = chat.users.find(u => (u._id || u).toString() !== req.user._id.toString());
+    const otherUserId = otherMember?._id || otherMember;
     if (otherUserId) {
       const otherUser = await User.findById(otherUserId).select('blockedUsers');
       const currentUser = await User.findById(req.user._id).select('blockedUsers');
@@ -334,28 +348,28 @@ const getMessages = asyncHandler(async (req, res) => {
   const { chatId } = req.params;
   const { page = 1, limit = 50 } = req.query;
 
-  const chat = await Chat.findById(chatId);
+  const chat = await Chat.findById(chatId).select('users').lean();
   if (!chat) { res.status(404); throw new Error('Chat not found'); }
-  if (!chat.users.includes(req.user._id)) { res.status(403); throw new Error('Not a member of this chat'); }
+  if (!chat.users.some(u => u.toString() === req.user._id.toString())) { res.status(403); throw new Error('Not a member of this chat'); }
 
-  const messages = await populateMessage(
-    Message.find({ 
-      chat: chatId, 
-      deletedBy: { $ne: req.user._id } 
-    })
-      .sort({ createdAt: -1 })
-      .skip((page - 1) * limit)
-      .limit(parseInt(limit))
-  );
+  const [messages] = await Promise.all([
+    populateMessage(
+      Message.find({
+        chat: chatId,
+        deletedBy: { $ne: req.user._id },
+      })
+        .sort({ createdAt: -1 })
+        .skip((page - 1) * limit)
+        .limit(parseInt(limit))
+        .lean()
+    ),
+    Message.updateMany(
+      { chat: chatId, readBy: { $ne: req.user._id }, sender: { $ne: req.user._id } },
+      { $push: { readBy: req.user._id } }
+    ),
+  ]);
 
-  // Mark as read
-  await Message.updateMany(
-    { chat: chatId, readBy: { $ne: req.user._id }, sender: { $ne: req.user._id } },
-    { $push: { readBy: req.user._id } }
-  );
-
-  const sanitizedMessages = messages.map(msg => {
-    const m = msg.toObject();
+  const sanitizedMessages = messages.map(m => {
     if (m.sender) {
       m.sender = sanitizeUser(m.sender, req.user._id);
     }

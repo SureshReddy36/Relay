@@ -114,7 +114,7 @@ const accessChat = asyncHandler(async (req, res) => {
 // @access Private
 const getChats = asyncHandler(async (req, res) => {
   const chats = await Chat.find({ users: { $elemMatch: { $eq: req.user._id } } })
-    .populate('users', 'username displayName profilePicture isOnline lastSeen isCameraActive privacy friends createdAt')
+    .populate('users', 'username displayName profilePicture isOnline lastSeen isCameraActive privacy friends createdAt role isVerified')
     .populate('groupAdmin', 'username displayName profilePicture')
     .populate('admins', 'username displayName profilePicture')
     .populate('joinRequests', 'username displayName profilePicture')
@@ -122,28 +122,38 @@ const getChats = asyncHandler(async (req, res) => {
       path: 'latestMessage',
       populate: { path: 'sender', select: 'username displayName profilePicture privacy friends' },
     })
-    .sort({ updatedAt: -1 });
+    .sort({ updatedAt: -1 })
+    .lean();
 
-  const chatsWithUnread = await Promise.all(
-    chats.map(async (chat) => {
-      // Enforce 1-day deletion for 1-on-1 bot chats
-      if (!chat.isGroupChat && chat.users.some(u => u.role === 'system_bot')) {
-        if (chat.disappearAfter !== 86400) {
-          await Chat.findByIdAndUpdate(chat._id, { disappearAfter: 86400 });
-          chat.disappearAfter = 86400;
-        }
-      }
+  const chatIds = chats.map(c => c._id);
+  const unreadAgg = chatIds.length > 0
+    ? await Message.aggregate([
+        {
+          $match: {
+            chat: { $in: chatIds },
+            sender: { $ne: req.user._id },
+            readBy: { $ne: req.user._id },
+          },
+        },
+        { $group: { _id: '$chat', count: { $sum: 1 } } },
+      ])
+    : [];
+  const unreadMap = new Map(unreadAgg.map(u => [u._id.toString(), u.count]));
 
-      const unreadCount = await Message.countDocuments({
-        chat: chat._id,
-        sender: { $ne: req.user._id },
-        readBy: { $ne: req.user._id },
-      });
-      const chatObj = chat.toObject();
-      chatObj.unreadCount = unreadCount;
-      return chatObj;
-    })
-  );
+  const botUpdateIds = [];
+  const chatsWithUnread = chats.map((chat) => {
+    // Enforce 1-day deletion for 1-on-1 bot chats
+    if (!chat.isGroupChat && chat.users.some(u => u.role === 'system_bot') && chat.disappearAfter !== 86400) {
+      botUpdateIds.push(chat._id);
+      chat.disappearAfter = 86400;
+    }
+    chat.unreadCount = unreadMap.get(chat._id.toString()) || 0;
+    return chat;
+  });
+
+  if (botUpdateIds.length > 0) {
+    Chat.updateMany({ _id: { $in: botUpdateIds } }, { $set: { disappearAfter: 86400 } }).catch(() => {});
+  }
 
   const sanitizedChats = chatsWithUnread.map(c => {
     const sanitized = sanitizeChat(c, req.user._id);

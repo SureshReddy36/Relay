@@ -20,7 +20,7 @@ const searchUsers = asyncHandler(async (req, res) => {
     _id: { $ne: req.user._id },
     blockedUsers: { $nin: [req.user._id] },
   })
-    .select('username displayName profilePicture bio isOnline lastSeen privacy friends createdAt')
+    .select('username displayName profilePicture bio isOnline lastSeen privacy friends createdAt role isVerified')
     .limit(5);
 
   const sanitizedUsers = users.map(u => sanitizeUser(u, req.user._id));
@@ -32,7 +32,7 @@ const searchUsers = asyncHandler(async (req, res) => {
 // @access Private
 const getUserProfile = asyncHandler(async (req, res) => {
   const user = await User.findOne({ username: req.params.username })
-    .select('username displayName profilePicture bio isOnline lastSeen friends privacy createdAt');
+    .select('username displayName profilePicture bio isOnline lastSeen friends privacy createdAt role isVerified');
 
   if (!user) {
     res.status(404);
@@ -194,10 +194,10 @@ const sendFriendRequest = asyncHandler(async (req, res) => {
     try {
       await expo.sendPushNotificationsAsync([{
         to: targetUser.pushToken,
-        channelId: 'relay-messages-v4',
+        channelId: 'relay-messages-v5',
         sound: 'relay_notification_sound.mp3',
         title: 'New Friend Request',
-        body: `${sender.displayName || sender.username} sent you a friend request`,
+        body: `You received a friend request from ${sender.displayName || sender.username}`,
         data: { type: 'friend_request' }
       }]);
     } catch (err) {
@@ -207,15 +207,26 @@ const sendFriendRequest = asyncHandler(async (req, res) => {
 
   const admin = require('firebase-admin');
   if (admin.apps.length > 0 && targetUser.fcmToken) {
+    const reqTitle = 'New Friend Request';
+    const reqBody = `You received a friend request from ${sender.displayName || sender.username}`;
     try {
       await admin.messaging().send({
         token: targetUser.fcmToken,
+        notification: { title: reqTitle, body: reqBody },
         data: {
           type: 'friend_request',
-          title: 'New Friend Request',
-          body: `${sender.displayName || sender.username} sent you a friend request`,
+          title: reqTitle,
+          body: reqBody,
         },
-        android: { priority: 'high', ttl: 86400 * 1000 }
+        android: {
+          priority: 'high',
+          ttl: 86400 * 1000,
+          notification: {
+            channelId: 'relay-messages-v5',
+            tag: `friend_request_${sender._id}`,
+            sound: 'relay_notification_sound',
+          },
+        },
       });
     } catch (err) {
       console.error('FCM push error:', err);
@@ -296,7 +307,7 @@ const acceptFriendRequest = asyncHandler(async (req, res) => {
     try {
       await expo.sendPushNotificationsAsync([{
         to: requester.pushToken,
-        channelId: 'relay-messages-v4',
+        channelId: 'relay-messages-v5',
         sound: 'relay_notification_sound.mp3',
         title: 'Friend Request Accepted',
         body: `${user.displayName || user.username} accepted your friend request`,
@@ -309,15 +320,26 @@ const acceptFriendRequest = asyncHandler(async (req, res) => {
 
   const admin = require('firebase-admin');
   if (admin.apps.length > 0 && requester.fcmToken) {
+    const accTitle = 'Friend Request Accepted';
+    const accBody = `${user.displayName || user.username} accepted your friend request`;
     try {
       await admin.messaging().send({
         token: requester.fcmToken,
+        notification: { title: accTitle, body: accBody },
         data: {
           type: 'friend_request_accepted',
-          title: 'Friend Request Accepted',
-          body: `${user.displayName || user.username} accepted your friend request`,
+          title: accTitle,
+          body: accBody,
         },
-        android: { priority: 'high', ttl: 86400 * 1000 }
+        android: {
+          priority: 'high',
+          ttl: 86400 * 1000,
+          notification: {
+            channelId: 'relay-messages-v5',
+            tag: `friend_accept_${user._id}`,
+            sound: 'relay_notification_sound',
+          },
+        },
       });
     } catch (err) {
       console.error('FCM push error:', err);

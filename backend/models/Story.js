@@ -32,4 +32,15 @@ const storySchema = new mongoose.Schema(
 // to delete Cloudinary media first before removing the DB record.
 // Cleanup is handled by the background job in server.js instead.
 
+// Enforce read-only reactions on official relay_bot Moments at the database layer
+storySchema.pre('save', async function () {
+  if (this.isModified('reactions') && Array.isArray(this.reactions) && this.reactions.length > 0) {
+    const User = mongoose.model('User');
+    const author = await User.findById(this.user).select('role username').lean();
+    if (author && author.role === 'system_bot' && author.username === 'relay_bot') {
+      throw new Error('Reactions are disabled for official Relay Moments');
+    }
+  }
+});
+
 module.exports = mongoose.model('Story', storySchema);

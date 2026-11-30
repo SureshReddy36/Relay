@@ -158,8 +158,8 @@ setInterval(async () => {
       if (publicId) {
         await deleteFromCloudinary(publicId); // auto-detects image/video/raw
       }
-      // Notify story author so frontend can refresh
-      io.to(story.user.toString()).emit('story_expired', { storyId: story._id });
+      // Notify all connected clients so story rings & grids update immediately
+      io.emit('story_expired', { storyId: story._id, userId: story.user });
       await story.deleteOne();
     }
 

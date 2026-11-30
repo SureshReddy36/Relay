@@ -6,6 +6,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Colors } from '../theme/colors';
+import VerifiedBadge, { isVerifiedBot } from './VerifiedBadge';
 import api from '../services/api';
 import useAuthStore from '../store/useAuthStore';
 import useChatStore from '../store/useChatStore';
@@ -183,7 +184,10 @@ export default function UserInfoSheet({ visible, user: initialUser, chat, curren
                   />
                 )}
               </TouchableOpacity>
-              <Text style={styles.displayName}>{profile.displayName || profile.username}</Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center' }}>
+                <Text style={styles.displayName}>{profile.displayName || profile.username}</Text>
+                {isVerifiedBot(profile) && <VerifiedBadge size={17} />}
+              </View>
               <Text style={styles.username}>@{profile.username}</Text>
 
               {profile.bio ? (

@@ -32,7 +32,10 @@ export default function MainNavigator() {
         headerTintColor: Colors.dark.text,
         headerTitleStyle: { fontWeight: '700' },
         contentStyle: { backgroundColor: Colors.dark.bg },
-        animation: 'slide_from_right',
+        animation: 'fade',
+        animationDuration: 180,
+        gestureEnabled: true,
+        freezeOnBlur: true,
       }}
     >
       <Stack.Screen name="Tabs" component={TabNavigator} options={{ headerShown: false }} />
@@ -42,7 +45,7 @@ export default function MainNavigator() {
       <Stack.Screen name="UserProfile" component={UserProfileScreen} options={{ headerShown: false }} />
       <Stack.Screen name="NewChat" component={NewChatScreen} options={{ title: 'New Chat' }} />
       <Stack.Screen name="CreateGroup" component={CreateGroupScreen} options={{ headerShown: false }} />
-      <Stack.Screen name="MediaViewer" component={MediaViewerScreen} options={{ headerShown: false }} />
+      <Stack.Screen name="MediaViewer" component={MediaViewerScreen} options={{ headerShown: false, animation: 'fade' }} />
       <Stack.Screen name="SharedMedia" component={SharedMediaScreen} options={{ headerShown: false }} />
       <Stack.Screen name="MessageInfo" component={MessageInfoScreen} options={{ title: 'Message Info' }} />
       <Stack.Screen name="EditProfile" component={EditProfileScreen} options={{ headerShown: false }} />
@@ -53,7 +56,7 @@ export default function MainNavigator() {
       <Stack.Screen name="DeviceManagement" component={DeviceManagementScreen} options={{ headerShown: false }} />
       <Stack.Screen name="Profile" component={ProfileScreen} options={{ headerShown: false }} />
       <Stack.Screen name="Stories" component={StoriesScreen} options={{ headerShown: false }} />
-      <Stack.Screen name="StoryViewer" component={StoryViewerScreen} options={{ headerShown: false }} />
+      <Stack.Screen name="StoryViewer" component={StoryViewerScreen} options={{ headerShown: false, animation: 'fade' }} />
       <Stack.Screen name="Communities" component={CommunitiesScreen} options={{ headerShown: false }} />
     </Stack.Navigator>
   );

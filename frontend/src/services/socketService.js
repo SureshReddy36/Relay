@@ -4,6 +4,7 @@ import * as Notifications from 'expo-notifications';
 
 import useChatStore from '../store/useChatStore';
 import useAuthStore from '../store/useAuthStore';
+import useStoryStore from '../store/useStoryStore';
 import api from './api';
 import { getSocketUrl, onConfigChange } from './configService';
 
@@ -222,9 +223,17 @@ const connectSocket = (userId) => {
     }
   });
 
-  // Story expired — emitted by server cleanup job; individual screens handle UI update
-  socket.on('story_expired', ({ storyId }) => {
-    console.log('[Socket] story_expired:', storyId);
+  // Story events — keep Chat tab story rings & Moments synchronized in real time
+  socket.on('new_story', ({ story }) => {
+    useStoryStore.getState().handleNewStory(story);
+  });
+
+  socket.on('story_deleted', ({ storyId, userId }) => {
+    useStoryStore.getState().removeStory(storyId, userId);
+  });
+
+  socket.on('story_expired', ({ storyId, userId }) => {
+    useStoryStore.getState().removeStory(storyId, userId);
   });
 
   // Group invite accepted — mark that invite message as used so UI shows "Link Expired"

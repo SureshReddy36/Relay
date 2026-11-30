@@ -13,7 +13,9 @@ import * as ImagePicker from 'expo-image-picker';
 import { Colors } from '../../theme/colors';
 import api, { uploadApi } from '../../services/api';
 import useAuthStore from '../../store/useAuthStore';
+import useStoryStore from '../../store/useStoryStore';
 import TabHeader from '../../components/TabHeader';
+import VerifiedBadge, { isVerifiedBot } from '../../components/VerifiedBadge';
 import { getSocket } from '../../services/socketService';
 import { useAlert } from '../../components/CustomAlert';
 
@@ -170,6 +172,7 @@ export default function StoriesScreen({ navigation }) {
       }
       await uploadApi.post('/stories', formData, { headers: { 'Content-Type': 'multipart/form-data' } });
       fetchStories();
+      useStoryStore.getState().fetchStories(true);
       showAlert('✨', 'Moment added!');
     } catch (e) {
       showAlert('Error', e.message);
@@ -244,9 +247,12 @@ export default function StoriesScreen({ navigation }) {
             </View>
           )}
         </LinearGradient>
-        <Text style={styles.storyName} numberOfLines={1}>
-          {isOwnStory ? 'Your Moment' : (item.user.displayName || item.user.username)}
-        </Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', maxWidth: '100%' }}>
+          <Text style={[styles.storyName, { flexShrink: 1 }]} numberOfLines={1}>
+            {isOwnStory ? 'Your Moment' : (item.user.displayName || item.user.username)}
+          </Text>
+          {!isOwnStory && isVerifiedBot(item.user) && <VerifiedBadge size={13} />}
+        </View>
       </TouchableOpacity>
     );
   };

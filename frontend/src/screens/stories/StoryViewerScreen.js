@@ -10,6 +10,8 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Colors } from '../../theme/colors';
 import api from '../../services/api';
 import useAuthStore from '../../store/useAuthStore';
+import useStoryStore, { isStoryViewedByUser } from '../../store/useStoryStore';
+import VerifiedBadge, { isVerifiedBot, isRelayBotUser } from '../../components/VerifiedBadge';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import { useAlert } from '../../components/CustomAlert';
 import { useIsFocused, useFocusEffect } from '@react-navigation/native';
@@ -80,13 +82,15 @@ export default function StoryViewerScreen({ route, navigation }) {
       };
     }, [])
   );
-  const { stories: initialStories, user: initialStoryUser, allStories, initialUserIndex } = route.params;
+  const { stories: initialStories, user: initialStoryUser, allStories, initialUserIndex, initialIndex = 0 } = route.params;
   const { user: me } = useAuthStore();
   
   const [currentUserIndex, setCurrentUserIndex] = useState(initialUserIndex ?? -1);
   const [storyUser, setStoryUser] = useState(initialStoryUser);
   const [activeStories, setActiveStories] = useState(initialStories || []);
-  const [currentIndex, setCurrentIndex] = useState(0);
+  const [currentIndex, setCurrentIndex] = useState(
+    initialIndex >= 0 && initialIndex < (initialStories?.length || 0) ? initialIndex : 0
+  );
   const [showViewers, setShowViewers] = useState(false);
   const [viewers, setViewers] = useState([]);
   const [viewerCount, setViewerCount] = useState(0);
@@ -103,9 +107,10 @@ export default function StoryViewerScreen({ route, navigation }) {
 
   const currentStory = activeStories[currentIndex];
   const isMyStory = storyUser?._id === me?._id;
+  const isRelayBotStory = isRelayBotUser(storyUser);
 
   const handleReply = async () => {
-    if (!replyText.trim()) return;
+    if (isRelayBotStory || !replyText.trim()) return;
     setIsReplying(true);
     setPaused(true);
     try {
@@ -155,8 +160,9 @@ export default function StoryViewerScreen({ route, navigation }) {
     if (currentStory?._id && !isMyStory) {
       api.put(`/stories/${currentStory._id}/view`).then(() => {
         DeviceEventEmitter.emit('story_viewed');
-        // Also tell StoriesScreen to grey out this user's ring
+        // Update centralized story store & notify StoriesScreen when this Moment is displayed
         if (storyUser?._id) {
+          useStoryStore.getState().markStoryViewed(currentStory._id, storyUser._id, me?._id);
           DeviceEventEmitter.emit('story_user_viewed', { userId: storyUser._id.toString() });
         }
       }).catch(() => {});
@@ -213,10 +219,12 @@ export default function StoryViewerScreen({ route, navigation }) {
       if (allStories && currentUserIndex !== -1 && currentUserIndex < allStories.length - 1) {
         const nextUserIndex = currentUserIndex + 1;
         const nextUserObj = allStories[nextUserIndex];
+        const nextStories = nextUserObj.stories || [];
+        const firstUnviewed = nextStories.findIndex(s => !isStoryViewedByUser(s, me?._id));
         setCurrentUserIndex(nextUserIndex);
         setStoryUser(nextUserObj.user);
-        setActiveStories(nextUserObj.stories);
-        setCurrentIndex(0);
+        setActiveStories(nextStories);
+        setCurrentIndex(firstUnviewed !== -1 ? firstUnviewed : 0);
       } else {
         navigation.goBack();
       }
@@ -303,6 +311,7 @@ export default function StoryViewerScreen({ route, navigation }) {
           onPress: async () => {
             try {
               await api.delete(`/stories/${currentStory._id}`);
+              useStoryStore.getState().removeStory(currentStory._id, me?._id);
               showAlert('Deleted', 'Moment deleted successfully');
               
               const updatedStories = activeStories.filter(s => s._id !== currentStory._id);
@@ -383,9 +392,12 @@ export default function StoryViewerScreen({ route, navigation }) {
             </LinearGradient>
           )}
           <View>
-            <Text style={styles.username}>
-              {isMyStory ? 'Your Moment' : (storyUser?.displayName || storyUser?.username)}
-            </Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+              <Text style={styles.username}>
+                {isMyStory ? 'Your Moment' : (storyUser?.displayName || storyUser?.username)}
+              </Text>
+              {!isMyStory && isVerifiedBot(storyUser) && <VerifiedBadge size={15} />}
+            </View>
             <Text style={styles.timeText}>{timeAgo(currentStory?.createdAt)}</Text>
           </View>
         </TouchableOpacity>
@@ -439,7 +451,7 @@ export default function StoryViewerScreen({ route, navigation }) {
             <Ionicons name="eye-outline" size={20} color="#FFF" />
             <Text style={styles.viewerBtnText}>{viewerCount}</Text>
           </TouchableOpacity>
-        ) : (
+        ) : isRelayBotStory ? null : (
           <View style={styles.replyWrap}>
             <TouchableOpacity onPress={() => { 
               if (showEmoji) {
@@ -470,7 +482,7 @@ export default function StoryViewerScreen({ route, navigation }) {
         )}
       </View>
 
-      {showEmoji && (
+      {!isRelayBotStory && showEmoji && (
         <View style={styles.emojiPanel}>
           <ScrollView contentContainerStyle={styles.emojiGrid} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
             {['😀','😂','🤣','😍','🥰','😘','😊','😎','🤩','🥳',

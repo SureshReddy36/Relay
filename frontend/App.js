@@ -44,7 +44,6 @@ import { Colors, AppThemes } from './src/theme/colors';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 export default function App() {
-  console.log('App loaded - testing OTA update');
   const { hydrate, user, isAuthenticated } = useAuthStore();
   const [themeLoaded, setThemeLoaded] = useState(false);
   const [splashVisible, setSplashVisible] = useState(true);
@@ -157,27 +156,35 @@ export default function App() {
         unsubscribe = notifee.onForegroundEvent(async ({ type, detail }) => {
           const chatId = detail.notification?.data?.chatId;
           if (type === EventType?.ACTION_PRESS && chatId) {
+            if (AppState.currentState !== 'active') return;
             const actionId = detail.pressAction?.id;
+            const notifId = detail.notification?.id || chatId;
             try {
               const api = require('./src/services/api').default;
+              if (!api.defaults.headers.common['Authorization']) {
+                const token = await AsyncStorage.getItem('relay_token');
+                if (token) api.defaults.headers.common['Authorization'] = `Bearer ${token}`;
+              }
               if (actionId === 'reply' && detail.input) {
-                const textContent = typeof detail.input === 'string'
+                const textContent = (typeof detail.input === 'string'
                   ? detail.input
-                  : (detail.input.text || detail.input.input || '');
-                if (textContent.trim()) {
+                  : (detail.input.text || detail.input.input || '')).trim();
+                if (textContent) {
                   await api.post('/messages', {
                     chatId,
                     content: textContent,
                     messageType: 'text',
                   });
                 }
-                await notifee.cancelNotification(detail.notification?.id || chatId);
               } else if (actionId === 'mark_as_read') {
                 await api.put(`/messages/${chatId}/read`, {});
-                await notifee.cancelNotification(detail.notification?.id || chatId);
               }
             } catch (e) {
               console.log('Notifee foreground action failed:', e.message);
+            } finally {
+              try {
+                await notifee.cancelNotification(notifId);
+              } catch (_) {}
             }
             return;
           }
@@ -256,6 +263,28 @@ export default function App() {
           if (!data) return;
 
           try {
+            if (data.type === 'friend_request' || data.type === 'friend_request_accepted') {
+              await notifee.createChannel({
+                id: 'relay-messages-v5',
+                name: 'Relay Messages',
+                importance: 4,
+                sound: 'relay_notification_sound',
+                vibration: true,
+              });
+              await notifee.displayNotification({
+                id: data.type,
+                title: data.title || 'Relay',
+                body: data.body || '',
+                android: {
+                  channelId: 'relay-messages-v5',
+                  pressAction: { id: 'default' },
+                  importance: 4,
+                },
+                data: { type: data.type },
+              });
+              return;
+            }
+
             const sender = data.sender ? JSON.parse(data.sender) : null;
             const chat = data.chat ? JSON.parse(data.chat) : null;
             const title = data.title || 'New Message';

@@ -57,13 +57,21 @@ const useChatStore = create((set, get) => ({
   selectChat: (chat) => set({ selectedChat: chat }),
 
   fetchMessages: async (chatId, page = 1) => {
-    set({ isLoadingMessages: true });
+    const existing = get().messages[chatId] || [];
+    if (page === 1 && existing.length === 0) {
+      set({ isLoadingMessages: true });
+    }
     try {
       const { data } = await api.get(`/messages/${chatId}?page=${page}&limit=50`);
-      const existing = get().messages[chatId] || [];
-      const all = page === 1 
-        ? data.messages 
-        : [...existing, ...data.messages.filter(m => !existing.some(e => e._id === m._id))];
+      const latestExisting = get().messages[chatId] || [];
+      const keyById = new Map(latestExisting.map(m => [m._id, m._clientKey]).filter(([, k]) => !!k));
+      const incoming = (data.messages || []).map(m => (keyById.has(m._id) ? { ...m, _clientKey: keyById.get(m._id) } : m));
+      const failedOrPending = page === 1
+        ? latestExisting.filter(m => (m.isOptimistic || m.isFailed) && !incoming.some(i => i._id === m._id))
+        : [];
+      const all = page === 1
+        ? [...failedOrPending, ...incoming]
+        : [...latestExisting, ...incoming.filter(m => !latestExisting.some(e => e._id === m._id))];
       set({
         messages: { ...get().messages, [chatId]: all },
         isLoadingMessages: false,
@@ -124,6 +132,22 @@ const useChatStore = create((set, get) => ({
   removeOptimisticMessage: (chatId, tempId) => {
     const current = get().messages[chatId] || [];
     const updated = current.filter(m => m._id !== tempId);
+    set({ messages: { ...get().messages, [chatId]: updated } });
+  },
+
+  markMessageFailed: (chatId, tempId) => {
+    const current = get().messages[chatId] || [];
+    const updated = current.map(m =>
+      m._id === tempId ? { ...m, isOptimistic: false, isFailed: true } : m
+    );
+    set({ messages: { ...get().messages, [chatId]: updated } });
+  },
+
+  retryMessageState: (chatId, tempId) => {
+    const current = get().messages[chatId] || [];
+    const updated = current.map(m =>
+      m._id === tempId ? { ...m, isOptimistic: true, isFailed: false } : m
+    );
     set({ messages: { ...get().messages, [chatId]: updated } });
   },
 

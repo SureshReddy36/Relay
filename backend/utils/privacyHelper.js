@@ -32,6 +32,19 @@ const sanitizeUser = (user, currentUserId) => {
     u.isOnline = true;
     u.lastSeen = null;
   }
+
+  // Application-controlled verification: only official system bots can be verified
+  const { getRelayBotId, getMicaBotId, getMarsBotId } = require('./botHelper');
+  const officialBotIds = [getRelayBotId(), getMicaBotId(), getMarsBotId()]
+    .filter(Boolean)
+    .map(id => id.toString());
+  const isOfficialBot =
+    u.role === 'system_bot' &&
+    (officialBotIds.includes(targetId) || ['relay_bot', 'mica_bot', 'mars_bot'].includes(u.username));
+  u.isVerified = isOfficialBot;
+  u.isRelayBot = isOfficialBot && (
+    (getRelayBotId() && targetId === getRelayBotId().toString()) || u.username === 'relay_bot'
+  );
   
   // Delete sensitive fields that shouldn't leak
   delete u.friends;

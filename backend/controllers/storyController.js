@@ -3,6 +3,13 @@ const Story = require('../models/Story');
 const User = require('../models/User');
 const { uploadToCloudinary, deleteFromCloudinary } = require('../utils/cloudinaryUpload');
 const { sanitizeUser } = require('../utils/privacyHelper');
+const { getRelayBotId } = require('../utils/botHelper');
+
+const isRelayBotAuthor = (userId, userDoc = null) => {
+  const relayBotId = getRelayBotId();
+  if (relayBotId && userId && userId.toString() === relayBotId.toString()) return true;
+  return !!(userDoc && userDoc.role === 'system_bot' && userDoc.username === 'relay_bot');
+};
 
 // @desc  Create a story
 // @route POST /api/stories
@@ -30,33 +37,38 @@ const createStory = asyncHandler(async (req, res) => {
     mediaType,
     caption: caption || '',
   });
+  await story.populate('user', 'username displayName profilePicture role isVerified');
 
-  // Emit to friends and chat members
+  // Emit to friends and chat members (or globally for relay_bot broadcast Moments)
   const io = req.app.get('io');
   if (io) {
-    const Chat = require('../models/Chat');
-    const author = await User.findById(req.user._id);
-    const chats = await Chat.find({ users: req.user._id }).select('users');
-    const chatUserIds = new Set();
-    chats.forEach(chat => {
-      if (chat && chat.users) {
-        chat.users.forEach(u => {
-          if (u) chatUserIds.add(u.toString());
-        });
-      }
-    });
-    const friendIds = (author.friends || []).map(f => (f && f._id ? f._id.toString() : f ? f.toString() : null)).filter(Boolean);
-    const allIds = new Set([...friendIds, ...chatUserIds]);
-    
-    // Only emit if privacy allows
-    const storiesVis = author.privacy?.storiesVisibility || 'everyone';
-    if (storiesVis !== 'nobody') {
-      allIds.forEach(id => {
-        if (id !== req.user._id.toString()) {
-          if (storiesVis === 'friends' && !friendIds.includes(id)) return;
-          io.to(id).emit('new_story', { story });
+    const author = await User.findById(req.user._id).select('friends privacy role username');
+    if (isRelayBotAuthor(req.user._id, author)) {
+      io.emit('new_story', { story });
+    } else {
+      const Chat = require('../models/Chat');
+      const chats = await Chat.find({ users: req.user._id }).select('users');
+      const chatUserIds = new Set();
+      chats.forEach(chat => {
+        if (chat && chat.users) {
+          chat.users.forEach(u => {
+            if (u) chatUserIds.add(u.toString());
+          });
         }
       });
+      const friendIds = (author.friends || []).map(f => (f && f._id ? f._id.toString() : f ? f.toString() : null)).filter(Boolean);
+      const allIds = new Set([...friendIds, ...chatUserIds]);
+      
+      // Only emit if privacy allows
+      const storiesVis = author.privacy?.storiesVisibility || 'everyone';
+      if (storiesVis !== 'nobody') {
+        allIds.forEach(id => {
+          if (id !== req.user._id.toString()) {
+            if (storiesVis === 'friends' && !friendIds.includes(id)) return;
+            io.to(id).emit('new_story', { story });
+          }
+        });
+      }
     }
   }
 
@@ -87,17 +99,22 @@ const getStories = asyncHandler(async (req, res) => {
       }
     });
 
-    // Combine friends + chat members + self (deduplicated)
+    // Combine friends + chat members + self + relay_bot global announcements (deduplicated)
     const friendIds = (user.friends || []).map(f => (f && f._id ? f._id.toString() : f ? f.toString() : null)).filter(Boolean);
+    const relayBotId = getRelayBotId();
     const allIds = new Set([
       ...friendIds,
       ...chatUserIds,
       req.user._id.toString(),
+      ...(relayBotId ? [relayBotId.toString()] : []),
     ]);
 
-    const stories = await Story.find({ user: { $in: [...allIds] } })
-      .populate('user', 'username displayName profilePicture privacy friends')
-      .sort({ createdAt: -1 });
+    const stories = await Story.find({
+      user: { $in: [...allIds] },
+      expiresAt: { $gt: new Date() },
+    })
+      .populate('user', 'username displayName profilePicture privacy friends role isVerified')
+      .sort({ createdAt: 1 });
 
     // Group by user
     const grouped = {};
@@ -108,8 +125,8 @@ const getStories = asyncHandler(async (req, res) => {
       const authorId = author._id.toString();
       const reqId = req.user._id.toString();
 
-      if (authorId !== reqId) {
-        // Enforce Stories Privacy
+      if (authorId !== reqId && !isRelayBotAuthor(authorId, author)) {
+        // Enforce Stories Privacy for normal users
         const storiesVis = author.privacy?.storiesVisibility || 'everyone';
         if (storiesVis === 'nobody') {
           continue; // Skip stories entirely
@@ -164,6 +181,12 @@ const deleteStory = asyncHandler(async (req, res) => {
     await deleteFromCloudinary(mediaRef);
   }
   await story.deleteOne();
+
+  const io = req.app.get('io');
+  if (io) {
+    io.emit('story_deleted', { storyId: story._id, userId: story.user });
+  }
+
   res.status(200).json({ success: true, message: 'Story deleted' });
 });
 
@@ -196,8 +219,13 @@ const reactStory = asyncHandler(async (req, res) => {
   const { emoji } = req.body;
   if (!emoji) { res.status(400); throw new Error('Emoji is required'); }
 
-  const story = await Story.findById(req.params.id);
+  const story = await Story.findById(req.params.id).populate('user', 'role username');
   if (!story) { res.status(404); throw new Error('Story not found'); }
+
+  if (isRelayBotAuthor(story.user?._id || story.user, story.user)) {
+    res.status(403);
+    throw new Error('Reactions are disabled for official Relay Moments');
+  }
 
   // Check if user already reacted
   const existingReaction = story.reactions.find(r => r.user.toString() === req.user._id.toString());

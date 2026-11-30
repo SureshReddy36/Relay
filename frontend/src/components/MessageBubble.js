@@ -18,6 +18,7 @@ import Animated, {
 import { scheduleOnRN } from 'react-native-worklets';
 import { Colors } from '../theme/colors';
 import { CHAT_THEMES, GROUP_THEMES } from './ThemeSelectSheet';
+import VerifiedBadge, { isVerifiedBot } from './VerifiedBadge';
 import { useAlert } from './CustomAlert';
 import EmojiPicker from 'rn-emoji-keyboard';
 
@@ -156,7 +157,7 @@ const SwipeableMessageRow = React.memo(({ canEdit, onSwipeReply, onSwipeEdit, ch
 const MessageBubble = React.memo(function MessageBubble({
   message, currentUser, isGroup, chatUsers, chatTheme, searchQuery, chat,
   onSenderPress, onReply, onReplyPress, highlightedMessageId,
-  onMediaPress, onDelete, onReact, onEdit, onForward,
+  onMediaPress, onDelete, onReact, onEdit, onForward, onRetry,
   selectionMode, isSelected, onSelectToggle
 }) {
   const [showActions, setShowActions] = useState(false);
@@ -811,12 +812,13 @@ const MessageBubble = React.memo(function MessageBubble({
           <View style={styles.groupContentCol}>
             <TouchableOpacity
               onPress={() => onSenderPress?.(message.sender)}
-              style={styles.senderNameWrap}
+              style={[styles.senderNameWrap, { flexDirection: 'row', alignItems: 'center' }]}
               activeOpacity={0.7}
             >
               <Text style={styles.senderName}>
                 {message.sender.displayName || message.sender.username}
               </Text>
+              {isVerifiedBot(message.sender) && <VerifiedBadge size={13} />}
             </TouchableOpacity>
 
 
@@ -945,7 +947,16 @@ const MessageBubble = React.memo(function MessageBubble({
                   {message.isForwarded && <Text style={styles.forwarded}>↪ Forwarded</Text>}
                   {message.isEdited && <Text style={styles.forwarded}>✎ Edited</Text>}
                   <Text style={styles.timeMine}>{formatTime(message.createdAt)}</Text>
-                  {message.isOptimistic ? (
+                  {message.isFailed ? (
+                    <TouchableOpacity
+                      onPress={() => onRetry?.(message)}
+                      style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}
+                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    >
+                      <Ionicons name="alert-circle" size={14} color="#FCA5A5" />
+                      <Text style={{ fontSize: 11, color: '#FECACA', fontWeight: '600' }}>Tap to retry</Text>
+                    </TouchableOpacity>
+                  ) : message.isOptimistic ? (
                     <Ionicons name="time-outline" size={13} color="rgba(255,255,255,0.6)" />
                   ) : (
                     <Ionicons
@@ -1262,7 +1273,7 @@ const styles = StyleSheet.create({
   senderAvatarWrap: { marginRight: 6, alignSelf: 'flex-end', marginBottom: 2 },
   senderAvatar: { width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
   senderAvatarInitial: { fontSize: 12, fontWeight: '700', color: '#FFF' },
-  groupContentCol: { maxWidth: '82%', flexShrink: 1 },
+  groupContentCol: { maxWidth: '82%', flexShrink: 1, alignItems: 'flex-start' },
   senderNameWrap: { paddingHorizontal: 4, marginBottom: 2 },
   senderName: { fontSize: 12, fontWeight: '700', color: Colors.primary },
   modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.55)', justifyContent: 'flex-end' },

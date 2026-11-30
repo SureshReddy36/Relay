@@ -28,6 +28,8 @@ const initializeMicaBot = async () => {
       if (mica.email !== 'mica@relay.system')                    { mica.email       = 'mica@relay.system';                                changed = true; }
       if (!mica.bio?.includes('Relay'))                          { mica.bio         = 'Relay System Assistant. Here to keep things lively!'; changed = true; }
       const MICA_PIC = 'https://res.cloudinary.com/dz3m8nxj3/image/upload/v1781247775/mica_profile_png.png';
+      if (mica.role !== 'system_bot')                            { mica.role        = 'system_bot';                                     changed = true; }
+      if (!mica.isVerified)                                      { mica.isVerified  = true;                                             changed = true; }
       if (mica.profilePicture !== MICA_PIC)                      { mica.profilePicture = MICA_PIC;                                       changed = true; }
       if (changed) await mica.save();
     }
@@ -72,6 +74,8 @@ const initializeRelayBot = async () => {
       if (relay.email !== 'relay@relay.system')         { relay.email       = 'relay@relay.system';    changed = true; }
       if (!relay.bio?.includes('Relay'))                { relay.bio         = 'Relay System Services'; changed = true; }
       const RELAY_PIC = 'https://res.cloudinary.com/dz3m8nxj3/image/upload/v1779647119/relay/profile_pictures/relay_bot.png';
+      if (relay.role !== 'system_bot')                  { relay.role        = 'system_bot';            changed = true; }
+      if (!relay.isVerified)                            { relay.isVerified  = true;                    changed = true; }
       if (relay.profilePicture !== RELAY_PIC)           { relay.profilePicture = RELAY_PIC;            changed = true; }
       if (changed) await relay.save();
     }
@@ -114,6 +118,8 @@ const initializeMarsBot = async () => {
       if (mars.email !== 'mars@relay.system') { mars.email = 'mars@relay.system'; changed = true; }
       if (!mars.bio?.includes('troublemaker')) { mars.bio = 'The smart troublemaker of the chat. I host games and judge you silently.'; changed = true; }
       const MARS_PIC = 'https://res.cloudinary.com/dz3m8nxj3/image/upload/v1781247775/mars_profile_png.png';
+      if (mars.role !== 'system_bot') { mars.role = 'system_bot'; changed = true; }
+      if (!mars.isVerified) { mars.isVerified = true; changed = true; }
       if (mars.profilePicture !== MARS_PIC) { mars.profilePicture = MARS_PIC; changed = true; }
       if (changed) await mars.save();
     }

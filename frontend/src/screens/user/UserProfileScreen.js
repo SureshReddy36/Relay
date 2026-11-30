@@ -7,6 +7,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Colors } from '../../theme/colors';
+import VerifiedBadge, { isVerifiedBot } from '../../components/VerifiedBadge';
 import api from '../../services/api';
 import useAuthStore from '../../store/useAuthStore';
 
@@ -159,7 +160,10 @@ export default function UserProfileScreen({ route, navigation }) {
           </View>
 
           {/* Profile Details */}
-          <Text style={styles.displayName}>{profile.displayName || profile.username}</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center' }}>
+            <Text style={styles.displayName}>{profile.displayName || profile.username}</Text>
+            {isVerifiedBot(profile) && <VerifiedBadge size={18} />}
+          </View>
           {isFriend || (authUser && authUser._id === profile._id) || profile.username === 'mica_bot' || profile.username === 'mars_bot' ? (
             <Text style={styles.username}>@{profile.username}</Text>
           ) : (

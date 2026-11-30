@@ -21,7 +21,6 @@ import {
 } from 'expo-audio';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import { EmojiKeyboard } from 'rn-emoji-keyboard';
-import Reanimated, { useAnimatedKeyboard, useAnimatedStyle } from 'react-native-reanimated';
 
 import useChatStore from '../../store/useChatStore';
 import useAuthStore from '../../store/useAuthStore';
@@ -29,6 +28,7 @@ import { Colors } from '../../theme/colors';
 import api, { uploadApi } from '../../services/api';
 import { joinChat, leaveChat, sendTyping, stopTyping, markRead, playMessageSound } from '../../services/socketService';
 import MessageBubble from '../../components/MessageBubble';
+import VerifiedBadge, { isVerifiedBot } from '../../components/VerifiedBadge';
 import UserInfoSheet from '../../components/UserInfoSheet';
 import { CHAT_THEMES, GROUP_THEMES } from '../../components/ThemeSelectSheet';
 import { getSocket } from '../../services/socketService';
@@ -118,19 +118,13 @@ export default function ChatRoomScreen({ route, navigation }) {
   const passedChatId = route.params.chatId || route.params.chat?._id;
   const storeChat = useChatStore(s => s.chats.find(c => c._id === passedChatId));
   const chat = storeChat || route.params.chat || { _id: passedChatId, users: [] };
-  const { user } = useAuthStore();
-  const chats = useChatStore(s => s.chats);
-  const messages = useChatStore(s => s.messages);
-  const typingUsers = useChatStore(s => s.typingUsers);
+  const user = useAuthStore(s => s.user);
+  const chatMessages = useChatStore(s => s.messages[passedChatId]) || [];
+  const chatTypingUsers = useChatStore(s => s.typingUsers[passedChatId]) || [];
   const fetchMessages = useChatStore(s => s.fetchMessages);
   const addMessage = useChatStore(s => s.addMessage);
   const clearUnread = useChatStore(s => s.clearUnread);
   const insets = useSafeAreaInsets();
-
-  const animatedKeyboard = useAnimatedKeyboard();
-  const androidKbStyle = useAnimatedStyle(() => ({
-    paddingBottom: Platform.OS === 'android' ? animatedKeyboard.height.value : 0,
-  }));
 
   const [text, setText] = useState('');
   const [replyTo, setReplyTo] = useState(null);
@@ -393,8 +387,7 @@ export default function ChatRoomScreen({ route, navigation }) {
     }
   };
 
-  const chatMessages = messages[chat._id] || [];
-  const activeTypingUserIds = (typingUsers[chat._id] || []).filter(id => id !== user?._id);
+  const activeTypingUserIds = chatTypingUsers.filter(id => id !== user?._id);
   const isTyping = activeTypingUserIds.length > 0;
   const resolveTypingUsername = (userId) => {
     const foundUser = chat.users?.find(u => u._id === userId || u._id?.toString() === userId?.toString());
@@ -417,10 +410,17 @@ export default function ChatRoomScreen({ route, navigation }) {
   useFocusEffect(
     useCallback(() => {
       joinChat(chat._id);
-      fetchMessages(chat._id);
-      clearUnread(chat._id);
-      markRead(chat._id, user?._id);
-      useChatStore.getState().selectChat(chat);
+      const runDeferred = () => {
+        fetchMessages(chat._id);
+        clearUnread(chat._id);
+        markRead(chat._id, user?._id);
+        useChatStore.getState().selectChat(chat);
+      };
+      if (typeof requestIdleCallback === 'function') {
+        requestIdleCallback(runDeferred);
+      } else {
+        setTimeout(runDeferred, 0);
+      }
 
       // ── Real-time group refresh: update member count & user list live ──
       const socket = getSocket();
@@ -528,7 +528,6 @@ export default function ChatRoomScreen({ route, navigation }) {
   };
 
   const sendMessage = async (mediaFile = null, pollData = null) => {
-    if (isSendingRef.current) return;
     const content = text.trim();
     if (!content && !mediaFile && !pollData) return;
 
@@ -562,9 +561,11 @@ export default function ChatRoomScreen({ route, navigation }) {
   };
 
   const performSend = async (content, mediaFile, pollData) => {
-    isSendingRef.current = true;
-    setIsSending(true);
     setText('');
+    if (draftTimerRef.current) {
+      clearTimeout(draftTimerRef.current);
+      draftTimerRef.current = null;
+    }
     useChatStore.getState().setDraft(chat._id, '');
     stopTyping(chat._id, user?._id);
 
@@ -587,6 +588,7 @@ export default function ChatRoomScreen({ route, navigation }) {
     }
 
     const tempId = `optimistic-${Date.now()}`;
+    const savedReplyTo = replyTo;
     const optimisticMessage = {
       _id: tempId,
       _clientKey: tempId,
@@ -600,6 +602,7 @@ export default function ChatRoomScreen({ route, navigation }) {
       chat: chat._id,
       createdAt: new Date().toISOString(),
       isOptimistic: true,
+      _retryPayload: { content, mediaFile, pollData, replyTo: savedReplyTo },
       mediaUrl: mediaFile ? mediaFile.uri : null,
       mediaType: mediaFile ? mediaFile.type : null,
       messageType: pollData ? 'poll' : (mediaFile?.messageType || (mediaFile ? (mediaFile.type.startsWith('video/') ? 'video' : mediaFile.type.startsWith('audio/') ? 'audio' : 'image') : 'text')),
@@ -618,7 +621,6 @@ export default function ChatRoomScreen({ route, navigation }) {
 
     useChatStore.getState().addMessage(chat._id, optimisticMessage);
     playMessageSound();
-    const savedReplyTo = replyTo;
     setReplyTo(null);
     // Scroll to bottom immediately so the new message appears without a gap
     requestAnimationFrame(() => flatRef.current?.scrollToOffset({ offset: 0, animated: true }));
@@ -654,8 +656,7 @@ export default function ChatRoomScreen({ route, navigation }) {
       }
       useChatStore.getState().replaceMessage(chat._id, tempId, data.message);
     } catch (e) {
-      useChatStore.getState().removeOptimisticMessage(chat._id, tempId);
-      showAlert('Error', e.message || 'Failed to send');
+      useChatStore.getState().markMessageFailed(chat._id, tempId);
     } finally {
       isSendingRef.current = false;
       setIsSending(false);
@@ -1042,6 +1043,45 @@ export default function ChatRoomScreen({ route, navigation }) {
     toggleSelectMessage(id);
   }, []);
 
+  const handleRetryMessage = useCallback(async (failedMsg) => {
+    const payload = failedMsg?._retryPayload;
+    if (!payload || !failedMsg?._id) return;
+    const tempId = failedMsg._id;
+    useChatStore.getState().retryMessageState(chat._id, tempId);
+    try {
+      let data;
+      const { content: retryContent, mediaFile, pollData, replyTo: retryReplyTo } = payload;
+      if (mediaFile) {
+        const formData = new FormData();
+        if (retryContent) formData.append('content', retryContent);
+        formData.append('chatId', chat._id);
+        if (retryReplyTo) formData.append('replyTo', retryReplyTo._id);
+        formData.append('media', {
+          uri: mediaFile.uri,
+          name: mediaFile.name || 'media.jpg',
+          type: mediaFile.type || 'image/jpeg',
+        });
+        if (mediaFile.messageType) formData.append('messageType', mediaFile.messageType);
+        if (mediaFile.isSelfDestructing) {
+          formData.append('isSelfDestructing', 'true');
+          formData.append('destructAfterSeconds', String(mediaFile.destructAfterSeconds));
+        }
+        if (mediaFile.isLive) formData.append('isLive', 'true');
+        ({ data } = await uploadApi.post('/messages', formData, { headers: { 'Content-Type': 'multipart/form-data' } }));
+      } else {
+        ({ data } = await api.post('/messages', {
+          chatId: chat._id,
+          ...(retryContent ? { content: retryContent } : {}),
+          ...(retryReplyTo ? { replyTo: retryReplyTo._id } : {}),
+          ...(pollData ? { messageType: 'poll', pollData: JSON.stringify(pollData) } : {}),
+        }));
+      }
+      useChatStore.getState().replaceMessage(chat._id, tempId, data.message);
+    } catch (e) {
+      useChatStore.getState().markMessageFailed(chat._id, tempId);
+    }
+  }, [chat._id]);
+
   const renderMessageItem = useCallback(({ item, index }) => {
     const nextItem = displayMessages[index + 1];
     const showDate = !nextItem || new Date(item.createdAt).toDateString() !== new Date(nextItem.createdAt).toDateString();
@@ -1065,6 +1105,7 @@ export default function ChatRoomScreen({ route, navigation }) {
           onSenderPress={handleSenderPress}
           onReply={handleReply}
           onForward={handleOpenForward}
+          onRetry={handleRetryMessage}
           onEdit={handleEdit}
           onReplyPress={handleReplyPress}
           highlightedMessageId={highlightedMessageId}
@@ -1080,7 +1121,7 @@ export default function ChatRoomScreen({ route, navigation }) {
     );
   }, [
     displayMessages, user, chat, searchQuery,
-    handleSenderPress, handleReply, handleOpenForward, handleEdit, handleReplyPress,
+    handleSenderPress, handleReply, handleOpenForward, handleRetryMessage, handleEdit, handleReplyPress,
     highlightedMessageId, handleReact, handleMediaPress, handleDeleteMessage,
     selectionMode, selectedMessages, handleToggleSelect, handleStartSelection,
   ]);
@@ -1158,7 +1199,10 @@ export default function ChatRoomScreen({ route, navigation }) {
               </View>
 
               <View style={{ flex: 1 }}>
-                <Text style={styles.headerName} numberOfLines={1}>{headerName}</Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                  <Text style={[styles.headerName, { flexShrink: 1 }]} numberOfLines={1}>{headerName}</Text>
+                  {!chat.isGroupChat && isVerifiedBot(otherUser) && <VerifiedBadge size={15} />}
+                </View>
                 {statusText && (
                   <View style={styles.headerStatusRow}>
                     {disappearIcon && (
@@ -1246,10 +1290,10 @@ export default function ChatRoomScreen({ route, navigation }) {
       {/* ── Messages + input ──────────────────────────────────────────────── */}
       <KeyboardAvoidingView
         style={{ flex: 1 }}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior="padding"
         keyboardVerticalOffset={Platform.OS === 'ios' ? 90 : 0}
       >
-        <Reanimated.View style={[{ flex: 1 }, androidKbStyle]}>
+        <View style={{ flex: 1 }}>
           <FlatList
             ref={flatRef}
             data={displayMessages}
@@ -1519,7 +1563,7 @@ export default function ChatRoomScreen({ route, navigation }) {
               />
             </View>
           )}
-        </Reanimated.View>
+        </View>
       </KeyboardAvoidingView>
 
       {/* User info bottom sheet */}
@@ -1895,7 +1939,7 @@ export default function ChatRoomScreen({ route, navigation }) {
               </TouchableOpacity>
             </View>
             <ScrollView style={{ maxHeight: 400 }}>
-              {chats.map(c => {
+              {useChatStore.getState().chats.map(c => {
                 const isMe = !c.isGroupChat && c.users?.every(u => (u._id || u) === user._id);
                 const other = !c.isGroupChat && c.users?.find(u => (u._id || u) !== user._id);
                 const name = c.isGroupChat ? c.chatName : (other?.displayName || other?.username || (isMe ? 'Saved Messages' : 'Unknown'));

@@ -1,8 +1,11 @@
 import React, { useEffect, useRef } from 'react';
 import { View, Text, TouchableOpacity, Image, StyleSheet, Dimensions, Animated } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { LinearGradient } from 'expo-linear-gradient';
 import { Colors } from '../theme/colors';
 import useChatStore from '../store/useChatStore';
+import useStoryStore, { isStoryViewedByUser } from '../store/useStoryStore';
+import VerifiedBadge, { isVerifiedBot } from './VerifiedBadge';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -51,25 +54,25 @@ const TypingAnimation = ({ text }) => {
       if (!active) return;
       Animated.sequence([
         Animated.parallel([
-          Animated.timing(dot1, { toValue: -3, duration: 250, useNativeDriver: false }),
+          Animated.timing(dot1, { toValue: -3, duration: 250, useNativeDriver: true }),
           Animated.sequence([
             Animated.delay(120),
-            Animated.timing(dot2, { toValue: -3, duration: 250, useNativeDriver: false }),
+            Animated.timing(dot2, { toValue: -3, duration: 250, useNativeDriver: true }),
           ]),
           Animated.sequence([
             Animated.delay(240),
-            Animated.timing(dot3, { toValue: -3, duration: 250, useNativeDriver: false }),
+            Animated.timing(dot3, { toValue: -3, duration: 250, useNativeDriver: true }),
           ]),
         ]),
         Animated.parallel([
-          Animated.timing(dot1, { toValue: 0, duration: 250, useNativeDriver: false }),
+          Animated.timing(dot1, { toValue: 0, duration: 250, useNativeDriver: true }),
           Animated.sequence([
             Animated.delay(120),
-            Animated.timing(dot2, { toValue: 0, duration: 250, useNativeDriver: false }),
+            Animated.timing(dot2, { toValue: 0, duration: 250, useNativeDriver: true }),
           ]),
           Animated.sequence([
             Animated.delay(240),
-            Animated.timing(dot3, { toValue: 0, duration: 250, useNativeDriver: false }),
+            Animated.timing(dot3, { toValue: 0, duration: 250, useNativeDriver: true }),
           ]),
         ]),
         Animated.delay(150),
@@ -98,11 +101,19 @@ const EMPTY_ARRAY = [];
 
 // ── Component ─────────────────────────────────────────────────────────────────
 
-export default function ChatListItem({ chat, currentUser, onPress, onLongPress }) {
+const ChatListItem = React.memo(function ChatListItem({ chat, currentUser, onPress, onLongPress, onAvatarPress }) {
   const otherUser     = chat.isGroupChat ? null : chat.users?.find(u => u._id !== currentUser?._id);
+  const otherUserId   = otherUser?._id?.toString();
+  const userStoryGroup = useStoryStore(s => (!chat.isGroupChat && otherUserId) ? s.storiesByUser[otherUserId] : null);
+  const activeStories = (userStoryGroup?.stories || []).filter(
+    s => !s.expiresAt || new Date(s.expiresAt).getTime() > Date.now()
+  );
+  const hasActiveStories = activeStories.length > 0;
+  const hasUnseenStories = hasActiveStories && activeStories.some(s => !isStoryViewedByUser(s, currentUser?._id));
   const name          = chat.isGroupChat ? (chat.chatName || 'Group') : (otherUser?.displayName || otherUser?.username || 'Unknown');
   const avatar        = chat.isGroupChat ? chat.groupPicture : otherUser?.profilePicture;
   const isRelay       = !chat.isGroupChat && (otherUser?.username === 'relay_bot' || otherUser?.username === 'relay');
+  const isBotVerified = !chat.isGroupChat && isVerifiedBot(otherUser);
   const isOnline      = !chat.isGroupChat && (otherUser?.isOnline || otherUser?.username === 'mica_bot') && !isRelay;
   const isCameraActive = !chat.isGroupChat && !!otherUser?.isCameraActive;
   const isPinned      = currentUser?.pinnedChats?.includes(chat._id);
@@ -152,17 +163,44 @@ export default function ChatListItem({ chat, currentUser, onPress, onLongPress }
       onLongPress={onLongPress}
       activeOpacity={0.7}
     >
-      {/* ── Avatar + status dot ──────────────────────────────────────────── */}
-      <View style={styles.avatarWrap}>
-        {avatar ? (
-          <Image
-            source={{ uri: avatar }}
-            style={[styles.avatar, isCameraActive && styles.camBorder]}
-          />
+      {/* ── Avatar + story ring + status dot ────────────────────────────── */}
+      <TouchableOpacity
+        style={styles.avatarWrap}
+        activeOpacity={0.8}
+        disabled={!hasActiveStories}
+        onPress={() => onAvatarPress?.(userStoryGroup, activeStories)}
+      >
+        {hasActiveStories ? (
+          <LinearGradient
+            colors={hasUnseenStories ? ['#25D366', '#06B6D4', '#3B82F6'] : ['#52525B', '#3F3F46']}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={styles.storyRing}
+          >
+            <View style={styles.storyRingGap}>
+              {avatar ? (
+                <Image
+                  source={{ uri: avatar }}
+                  style={[styles.avatar, isCameraActive && styles.camBorder]}
+                />
+              ) : (
+                <View style={[styles.avatar, styles.avatarFallback, isCameraActive && styles.camBorder]}>
+                  <Text style={styles.avatarText}>{name.charAt(0).toUpperCase()}</Text>
+                </View>
+              )}
+            </View>
+          </LinearGradient>
         ) : (
-          <View style={[styles.avatar, styles.avatarFallback, isCameraActive && styles.camBorder]}>
-            <Text style={styles.avatarText}>{name.charAt(0).toUpperCase()}</Text>
-          </View>
+          avatar ? (
+            <Image
+              source={{ uri: avatar }}
+              style={[styles.avatar, isCameraActive && styles.camBorder]}
+            />
+          ) : (
+            <View style={[styles.avatar, styles.avatarFallback, isCameraActive && styles.camBorder]}>
+              <Text style={styles.avatarText}>{name.charAt(0).toUpperCase()}</Text>
+            </View>
+          )
         )}
 
         {/* Status dot — only for 1-on-1 chats */}
@@ -180,14 +218,17 @@ export default function ChatListItem({ chat, currentUser, onPress, onLongPress }
             <View style={[styles.statusDot, isOnline ? styles.dotOnline : styles.dotOffline]} />
           )
         )}
-      </View>
+      </TouchableOpacity>
 
       {/* ── Text content ─────────────────────────────────────────────────── */}
       <View style={styles.content}>
 
         {/* Top row: name + time */}
         <View style={styles.topRow}>
-          <Text style={styles.name} numberOfLines={1}>{name}</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1, marginRight: 6 }}>
+            <Text style={[styles.name, { flex: 0, flexShrink: 1, marginRight: 0 }]} numberOfLines={1}>{name}</Text>
+            {isBotVerified && <VerifiedBadge size={15} />}
+          </View>
           <View style={styles.topRight}>
             {/* Pin icon */}
             {isPinned && (
@@ -234,7 +275,9 @@ export default function ChatListItem({ chat, currentUser, onPress, onLongPress }
       </View>
     </TouchableOpacity>
   );
-}
+});
+
+export default ChatListItem;
 
 // ── Styles ────────────────────────────────────────────────────────────────────
 const { width } = Dimensions.get('window');
@@ -247,8 +290,31 @@ const styles = StyleSheet.create({
     borderBottomWidth: 0.5, borderBottomColor: Colors.dark.border,
   },
 
-  // Avatar
-  avatarWrap: { position: 'relative' },
+  // Avatar & Story Ring
+  avatarWrap: {
+    position: 'relative',
+    width: isSmall ? 57 : 63,
+    height: isSmall ? 57 : 63,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  storyRing: {
+    width: isSmall ? 57 : 63,
+    height: isSmall ? 57 : 63,
+    borderRadius: isSmall ? 28.5 : 31.5,
+    padding: 2.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  storyRingGap: {
+    width: '100%',
+    height: '100%',
+    borderRadius: 999,
+    backgroundColor: Colors.dark.bg,
+    padding: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   avatar: { width: isSmall ? 48 : 54, height: isSmall ? 48 : 54, borderRadius: isSmall ? 24 : 27 },
   camBorder: { borderWidth: 2, borderColor: Colors.camera },
   avatarFallback: {
@@ -259,7 +325,7 @@ const styles = StyleSheet.create({
 
   // Status dot
   statusDot: {
-    position: 'absolute', bottom: 0, right: 0,
+    position: 'absolute', bottom: 3, right: 3,
     width: 14, height: 14, borderRadius: 7,
     borderWidth: 2, borderColor: Colors.dark.bg,
     alignItems: 'center', justifyContent: 'center',
