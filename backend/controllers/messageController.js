@@ -50,24 +50,26 @@ const sendMessage = asyncHandler(async (req, res) => {
     const otherMember = chat.users.find(u => (u._id || u).toString() !== req.user._id.toString());
     const otherUserId = otherMember?._id || otherMember;
     if (otherUserId) {
-      const otherUser = await User.findById(otherUserId).select('blockedUsers');
-      const currentUser = await User.findById(req.user._id).select('blockedUsers');
-      
+      const [otherUser, currentUser] = await Promise.all([
+        User.findById(otherUserId).select('blockedUsers privacy friends role').lean(),
+        User.findById(req.user._id).select('blockedUsers privacy role').lean(),
+      ]);
+
       const isBlockedByOther = otherUser?.blockedUsers?.some(id => id.toString() === req.user._id.toString());
       if (isBlockedByOther) {
         blockActive = true;
         blockedBy.push(otherUserId.toString());
       }
-      
+
       const isBlockedByCurrent = currentUser?.blockedUsers?.some(id => id.toString() === otherUserId.toString());
       if (isBlockedByCurrent) {
         blockActive = true;
         blockedBy.push(req.user._id.toString());
       }
-      
+
       if (!blockActive) {
-        const fullOtherUser = await User.findById(otherUserId).select('privacy friends role');
-        const fullCurrentUser = await User.findById(req.user._id).select('privacy role');
+        const fullOtherUser = otherUser;
+        const fullCurrentUser = currentUser;
         const areFriends = fullOtherUser?.friends?.some(f => f.toString() === req.user._id.toString());
         
         const isSystemBotChat = fullOtherUser?.role === 'system_bot' || fullCurrentUser?.role === 'system_bot';
@@ -172,8 +174,8 @@ const sendMessage = asyncHandler(async (req, res) => {
   let message = await Message.create(msgData);
   message = await populateMessage(Message.findById(message._id));
 
-  // Update chat's latest message
-  await Chat.findByIdAndUpdate(chatId, { latestMessage: message._id });
+  // Update chat's latest message in background so HTTP response isn't delayed
+  Chat.findByIdAndUpdate(chatId, { latestMessage: message._id }).catch(() => {});
 
   // Let BotManager process the message (async, doesn't block response)
   const io = req.app.get('io');
@@ -320,12 +322,9 @@ const sendMessage = asyncHandler(async (req, res) => {
   
 
   
-  // Save the deliveredTo modifications for offline push notification users
-  if (message.isModified && message.isModified('deliveredTo')) {
-    await message.save();
-  } else {
-    // If it's just a populated document, update DB directly
-    await Message.findByIdAndUpdate(message._id, { deliveredTo: message.deliveredTo });
+  // Persist deliveredTo modifications in background so HTTP response returns immediately
+  if (message.deliveredTo && message.deliveredTo.length > 0) {
+    Message.findByIdAndUpdate(message._id, { deliveredTo: message.deliveredTo }).catch(() => {});
   }
 
   const resMessage = message.toObject();
