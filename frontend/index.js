@@ -5,8 +5,20 @@ import notifee, { AndroidStyle, AndroidImportance, EventType } from '@notifee/re
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import axios from 'axios';
-import { getStoredOrFallbackApiUrl } from './src/services/configService';
-import { handleNotificationAction } from './src/services/notificationHelper';
+
+const getHeadlessApiUrl = async () => {
+  try {
+    const raw = await AsyncStorage.getItem('relay_backend_config');
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (typeof parsed?.apiUrl === 'string' && /^https?:\/\/.+/i.test(parsed.apiUrl)) {
+        return parsed.apiUrl.trim().replace(/\/+$/, '');
+      }
+    }
+  } catch (_) {}
+  const envUrl = process.env.EXPO_PUBLIC_API_URL;
+  return (envUrl ? envUrl.trim().replace(/\/+$/, '') : '') || 'http://10.0.2.2:5000/api';
+};
 
 // ═══════════════════════════════════════════════════════════════
 // INLINE notification display — no external module imports
@@ -135,8 +147,88 @@ async function showNotification(chatId, sender, chat, title, rawBody, imageUrl) 
 // ═══════════════════════════════════════════════════════════════
 // Notifee Background Event Handler (Reply / Mark as Read / Dismiss)
 // ═══════════════════════════════════════════════════════════════
+const recentBgActions = new Map();
+
 notifee.onBackgroundEvent(async ({ type, detail }) => {
-  await handleNotificationAction({ type, detail });
+  const { notification, pressAction, input } = detail || {};
+  const chatId = notification?.data?.chatId;
+  const notifId = notification?.id || chatId;
+  console.log('[NotifeeBG] event:', type, 'action:', pressAction?.id, 'chatId:', chatId, 'hasInput:', !!input);
+
+  if (type === EventType.DISMISSED && chatId) {
+    try {
+      await notifee.cancelNotification(notifId);
+    } catch (_) {}
+    return;
+  }
+
+  if (type !== EventType.ACTION_PRESS || !chatId) return;
+
+  const actionId = pressAction?.id;
+  const textContent = (typeof input === 'string' ? input : (input?.text || input?.input || '')).trim();
+  const actionKey = `${notifId}:${actionId}:${textContent}`;
+  const lastAt = recentBgActions.get(actionKey) || 0;
+  if (Date.now() - lastAt < 3000) return;
+  recentBgActions.set(actionKey, Date.now());
+
+  try {
+    const token = await AsyncStorage.getItem('relay_token');
+    if (!token) {
+      await notifee.cancelNotification(notifId);
+      return;
+    }
+
+    const baseUrl = await getHeadlessApiUrl();
+    console.log('[NotifeeBG] Sending', actionId, 'to', baseUrl);
+
+    if (actionId === 'reply') {
+      if (!textContent) {
+        await notifee.cancelNotification(notifId);
+        return;
+      }
+      await axios.post(
+        `${baseUrl}/messages`,
+        { chatId, content: textContent, messageType: 'text' },
+        {
+          timeout: 15000,
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json',
+          },
+        }
+      );
+      await showNotification(
+        chatId,
+        { displayName: 'You', _id: 'me' },
+        null,
+        notification?.title || 'Chat',
+        textContent,
+        null
+      );
+    } else if (actionId === 'mark_as_read') {
+      await axios.put(
+        `${baseUrl}/messages/${chatId}/read`,
+        {},
+        {
+          timeout: 15000,
+          headers: { Authorization: `Bearer ${token}` },
+        }
+      );
+      await notifee.cancelNotification(notifId);
+    }
+  } catch (e) {
+    const errorMsg = e.response?.data?.message || e.message || 'Unknown network error';
+    console.log('[NotifeeBG] Error:', errorMsg);
+    try {
+      await notifee.displayNotification({
+        id: notifId,
+        title: '⚠️ Reply Failed',
+        body: errorMsg,
+        android: { channelId: 'relay-messages-v5', pressAction: { id: 'default' } },
+        data: { chatId },
+      });
+    } catch (_) {}
+  }
 });
 
 // ═══════════════════════════════════════════════════════════════

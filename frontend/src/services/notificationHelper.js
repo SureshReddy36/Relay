@@ -116,6 +116,7 @@ const recentNotificationActions = new Map();
 export async function handleNotificationAction({ type, detail }) {
   const { notification, pressAction, input } = detail || {};
   const chatId = notification?.data?.chatId;
+  console.log('[NotifeeFG] event:', type, 'action:', pressAction?.id, 'chatId:', chatId, 'hasInput:', !!input);
 
   if (type === EventType.DISMISSED && chatId) {
     try {
@@ -138,11 +139,13 @@ export async function handleNotificationAction({ type, detail }) {
   try {
     const token = await AsyncStorage.getItem('relay_token');
     if (!token) {
+      console.log('[NotifeeFG] No token found');
       await notifee.cancelNotification(notifId);
       return;
     }
 
     const baseUrl = await getStoredOrFallbackApiUrl();
+    console.log('[NotifeeFG] Sending', actionId, 'to', baseUrl);
 
     if (actionId === 'reply') {
       if (!textContent) {
@@ -160,7 +163,14 @@ export async function handleNotificationAction({ type, detail }) {
           },
         }
       );
-      await notifee.cancelNotification(notifId);
+      await displayMessagingNotification({
+        chatId,
+        sender: { displayName: 'You', _id: 'me' },
+        chat: null,
+        title: notification?.title || 'Chat',
+        body: textContent,
+        imageUrl: null,
+      });
     } else if (actionId === 'mark_as_read') {
       await axios.put(
         `${baseUrl}/messages/${chatId}/read`,
@@ -174,6 +184,7 @@ export async function handleNotificationAction({ type, detail }) {
     }
   } catch (e) {
     const errorMsg = e.response?.data?.message || e.message || 'Unknown network error';
+    console.log('[NotifeeFG] Error:', errorMsg);
     try {
       await notifee.displayNotification({
         id: notifId,
