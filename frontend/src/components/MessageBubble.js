@@ -856,7 +856,7 @@ const MessageBubble = React.memo(function MessageBubble({
               {message.messageType === 'story_reply' && renderStoryReply()}
               {message.content ? <Text style={[styles.textTheirs, message.mediaType && styles.textWithMedia]}>{renderFormattedText(message.content)}</Text> : null}
               <View style={[styles.metaRow, message.mediaType && !message.content && styles.metaRowMediaOnly]}>
-                {message.isSelfDestructing && timeLeft > 0 && (
+                {message.isSelfDestructing && timeLeft > 0 && !!message.mediaType && (
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2, marginRight: 6 }}>
                     <Ionicons name="flame" size={12} color="#EF4444" />
                     <Text style={{ fontSize: 11, color: "#EF4444", fontWeight: 'bold' }}>{timeLeft}s</Text>
@@ -938,7 +938,7 @@ const MessageBubble = React.memo(function MessageBubble({
                 {message.messageType === 'story_reply' && renderStoryReply()}
                 {message.content ? <Text style={[styles.textMine, message.mediaType && styles.textWithMedia]}>{renderFormattedText(message.content)}</Text> : null}
                 <View style={[styles.metaRow, message.mediaType && !message.content && styles.metaRowMediaOnly]}>
-                  {message.isSelfDestructing && timeLeft > 0 && (
+                  {message.isSelfDestructing && timeLeft > 0 && !!message.mediaType && (
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2, marginRight: 6 }}>
                       <Ionicons name="flame" size={12} color="#FFF" />
                       <Text style={{ fontSize: 11, color: "#FFF", fontWeight: 'bold' }}>{timeLeft}s</Text>
@@ -998,7 +998,7 @@ const MessageBubble = React.memo(function MessageBubble({
                 {message.messageType === 'story_reply' && renderStoryReply()}
                 {message.content ? <Text style={[styles.textTheirs, message.mediaType && styles.textWithMedia]}>{renderFormattedText(message.content)}</Text> : null}
                 <View style={[styles.metaRow, message.mediaType && !message.content && styles.metaRowMediaOnly]}>
-                  {message.isSelfDestructing && timeLeft > 0 && (
+                  {message.isSelfDestructing && timeLeft > 0 && !!message.mediaType && (
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2, marginRight: 6 }}>
                       <Ionicons name="flame" size={12} color="#EF4444" />
                       <Text style={{ fontSize: 11, color: "#EF4444", fontWeight: 'bold' }}>{timeLeft}s</Text>

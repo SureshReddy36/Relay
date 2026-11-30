@@ -124,6 +124,7 @@ setInterval(async () => {
     const Message = require('./models/Message');
     const Story = require('./models/Story');
     const { deleteFromCloudinary } = require('./utils/cloudinaryUpload');
+    const { deleteMessagePermanently } = require('./utils/messageCleanup');
 
     // ── 1. Expired disappearing messages ────────────────────────────────────
     const expiredMessages = await Message.find({
@@ -132,21 +133,13 @@ setInterval(async () => {
     });
 
     for (const message of expiredMessages) {
-      if (message.mediaPublicId || message.mediaUrl) {
-        const publicId = message.mediaPublicId || message.mediaUrl;
-        await deleteFromCloudinary(publicId); // auto-detects image/video/raw
-      }
-      
-      message.deletedForEveryone = true;
-      message.content = 'Message disappeared';
-      message.mediaUrl = '';
-      message.mediaPublicId = '';
-      message.isSelfDestructing = false;
-      message.destructAfterSeconds = 0;
-      message.expiresAt = null;
-      await message.save();
-
-      io.to(message.chat.toString()).emit('message_deleted', { messageId: message._id, chatId: message.chat, forEveryone: true });
+      await deleteMessagePermanently(message);
+      io.to(message.chat.toString()).emit('message_deleted', {
+        messageId: message._id,
+        chatId: message.chat,
+        forEveryone: true,
+        newContent: 'Message disappeared',
+      });
     }
 
     // ── 2. Expired stories (24h) — delete media from Cloudinary then remove DB doc ──

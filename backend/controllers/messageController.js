@@ -3,6 +3,7 @@ const Message = require('../models/Message');
 const Chat = require('../models/Chat');
 const User = require('../models/User');
 const { uploadToCloudinary, deleteFromCloudinary } = require('../utils/cloudinaryUpload');
+const { deleteMessagePermanently } = require('../utils/messageCleanup');
 const { sanitizeUser, sanitizeMessagesReadReceipts } = require('../utils/privacyHelper');
 const { Expo } = require('expo-server-sdk');
 
@@ -460,26 +461,14 @@ const deleteMessage = asyncHandler(async (req, res) => {
       res.status(403); throw new Error('Not authorized to delete this message for everyone');
     }
 
-    message.deletedForEveryone = true;
-    if (isAdminDeletion) {
-      message.content = `Message deleted by admin ${req.user.displayName || req.user.username}`;
-    } else {
-      message.content = 'Permanently deleted';
-    }
+    const newContent = isAdminDeletion
+      ? `Message deleted by admin ${req.user.displayName || req.user.username}`
+      : 'Permanently deleted';
 
-    message.mediaUrl = '';
-    message.isSelfDestructing = false;
-    message.destructAfterSeconds = 0;
-    message.expiresAt = null;
-    if (message.mediaPublicId) {
-      await deleteFromCloudinary(message.mediaPublicId);
-    } else if (message.mediaUrl) {
-      await deleteFromCloudinary(message.mediaUrl);
-    }
-    await message.save();
+    await deleteMessagePermanently(message);
 
     const io = req.app.get('io');
-    io.to(message.chat.toString()).emit('message_deleted', { messageId: message._id, chatId: message.chat, forEveryone: true, newContent: message.content });
+    io.to(message.chat.toString()).emit('message_deleted', { messageId: message._id, chatId: message.chat, forEveryone: true, newContent });
 
     res.status(200).json({ success: true, message: 'Message deleted for everyone' });
   } else {
@@ -601,25 +590,7 @@ const destructMessage = asyncHandler(async (req, res) => {
     res.status(403); throw new Error('Not authorized');
   }
 
-  // Delete from Cloudinary first — auto-detects type (image/video/raw)
-  if (message.mediaPublicId) {
-    await deleteFromCloudinary(message.mediaPublicId);
-  } else if (message.mediaUrl) {
-    await deleteFromCloudinary(message.mediaUrl);
-  }
-
-  // Clear media and mark as disappeared in DB
-  message.deletedForEveryone = true;
-  message.content = 'Message disappeared';
-  message.mediaUrl = '';
-  message.mediaType = '';
-  message.mediaPublicId = '';
-  message.messageType = 'text';
-  message.isSelfDestructing = false;
-  message.destructAfterSeconds = 0;
-  message.expiresAt = null;
-
-  await message.save();
+  await deleteMessagePermanently(message);
 
   const io = req.app.get('io');
   if (io) {

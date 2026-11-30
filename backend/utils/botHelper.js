@@ -143,6 +143,9 @@ const initializeMarsBot = async () => {
 
 const getMarsBotId = () => marsBotId;
 
+const getBotIdStrings = () =>
+  [micaBotId, relayBotId, marsBotId].filter(Boolean).map(id => id.toString());
+
 module.exports = {
   initializeMicaBot,
   getMicaBotId,
@@ -150,4 +153,5 @@ module.exports = {
   getRelayBotId,
   initializeMarsBot,
   getMarsBotId,
+  getBotIdStrings,
 };

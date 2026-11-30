@@ -609,9 +609,13 @@ const removeFromGroup = asyncHandler(async (req, res) => {
   const isOwner = chat.groupAdmin.toString() === req.user._id.toString();
   if (!isAdmin && !isOwner) { res.status(403); throw new Error('Only admins can remove members'); }
 
-  const { getMicaBotId } = require('../utils/botHelper');
+  const { getMicaBotId, getMarsBotId, getBotIdStrings } = require('../utils/botHelper');
   const micaBotId = getMicaBotId();
-  if (micaBotId && idsToRemove.includes(micaBotId.toString())) {
+  const marsBotId = getMarsBotId();
+  if (
+    (micaBotId && idsToRemove.includes(micaBotId.toString())) ||
+    (marsBotId && idsToRemove.includes(marsBotId.toString()))
+  ) {
     res.status(403); throw new Error('You cannot remove the system assistant');
   }
 
@@ -619,7 +623,13 @@ const removeFromGroup = asyncHandler(async (req, res) => {
   chat.users = chat.users.filter(u => !idsToRemove.includes(u.toString()));
   chat.admins = chat.admins.filter(a => !idsToRemove.includes(a.toString()));
 
-  if (chat.users.length === 0) {
+  const botIds = new Set(getBotIdStrings());
+  const humanUsers = chat.users.filter(u => !botIds.has(u.toString()));
+
+  if (humanUsers.length === 0) {
+    if (chat.groupPicture) await deleteFromCloudinary(chat.groupPicture).catch(() => {});
+    const Message = require('../models/Message');
+    await Message.deleteMany({ chat: chat._id });
     await Chat.findByIdAndDelete(chat._id);
     if (chat.isPublic) {
       const io = req.app.get('io');
@@ -795,7 +805,15 @@ const leaveGroup = asyncHandler(async (req, res) => {
   chat.users = chat.users.filter(u => u.toString() !== req.user._id.toString());
   chat.admins = chat.admins.filter(a => a.toString() !== req.user._id.toString());
 
-  if (chat.users.length === 0) {
+  const { getBotIdStrings } = require('../utils/botHelper');
+  const botIds = new Set(getBotIdStrings());
+  const humanUsers = chat.users.filter(u => !botIds.has(u.toString()));
+
+  // Dismantle group if no human members remain (only bots or empty)
+  if (humanUsers.length === 0) {
+    if (chat.groupPicture) await deleteFromCloudinary(chat.groupPicture).catch(() => {});
+    const Message = require('../models/Message');
+    await Message.deleteMany({ chat: chat._id });
     await Chat.findByIdAndDelete(chat._id);
     if (chat.isPublic) {
       const io = req.app.get('io');
@@ -805,25 +823,9 @@ const leaveGroup = asyncHandler(async (req, res) => {
   }
 
   // Transfer ownership if owner leaves
-  if (chat.groupAdmin.toString() === req.user._id.toString() && chat.users.length > 0) {
-    const { getMicaBotId } = require('../utils/botHelper');
-    const micaId = getMicaBotId() ? getMicaBotId().toString() : null;
-    
-    // Filter users to exclude Mica
-    const humanUsers = chat.users.filter(u => u.toString() !== micaId);
-    
-    // If only Mica is left, dismantle the group
-    if (humanUsers.length === 0) {
-      await Chat.findByIdAndDelete(chat._id);
-      if (chat.isPublic) {
-        const io = req.app.get('io');
-        if (io) io.emit('public_groups_updated');
-      }
-      return res.status(200).json({ success: true, dismantled: true, message: 'Group dismantled' });
-    }
-    
-    // Check if there are any admins left (excluding Mica)
-    const humanAdmins = chat.admins.filter(a => a.toString() !== micaId);
+  if (chat.groupAdmin.toString() === req.user._id.toString()) {
+    // Check if there are any admins left (excluding bots)
+    const humanAdmins = chat.admins.filter(a => !botIds.has(a.toString()));
     let newAdminId;
     
     if (humanAdmins.length > 0) {

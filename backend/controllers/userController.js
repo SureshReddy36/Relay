@@ -498,8 +498,12 @@ const deleteAccount = asyncHandler(async (req, res) => {
       chat.users = chat.users.filter(uId => uId.toString() !== userId.toString());
       chat.admins = chat.admins.filter(aId => aId.toString() !== userId.toString());
 
-      if (chat.users.length === 0) {
-        // Last member — delete group pic + all messages + chat
+      const { getBotIdStrings } = require('../utils/botHelper');
+      const botIds = new Set(getBotIdStrings());
+      const humanUsers = chat.users.filter(uId => !botIds.has(uId.toString()));
+
+      if (humanUsers.length === 0) {
+        // Last human member — delete group pic + all messages + chat
         if (chat.groupPicture) await deleteFromCloudinary(chat.groupPicture).catch(() => {});
         const grpMessages = await Message.find({
           chat: chat._id,
@@ -514,10 +518,12 @@ const deleteAccount = asyncHandler(async (req, res) => {
         await Chat.findByIdAndDelete(chat._id);
         await Message.deleteMany({ chat: chat._id });
       } else {
-        // Transfer ownership if this user was the group owner
+        // Transfer ownership to a human member if this user was the group owner
         if (chat.groupAdmin && chat.groupAdmin.toString() === userId.toString()) {
-          chat.groupAdmin = chat.users[0];
-          if (!chat.admins.includes(chat.users[0])) chat.admins.push(chat.users[0]);
+          chat.groupAdmin = humanUsers[0];
+          if (!chat.admins.some(a => a.toString() === humanUsers[0].toString())) {
+            chat.admins.push(humanUsers[0]);
+          }
         }
         await chat.save();
       }
