@@ -1,4 +1,7 @@
-import notifee, { AndroidStyle, AndroidImportance } from '@notifee/react-native';
+import notifee, { AndroidStyle, AndroidImportance, EventType } from '@notifee/react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import axios from 'axios';
+import { getStoredOrFallbackApiUrl } from './configService';
 
 // Ensure the Notifee channel exists
 async function ensureChannel() {
@@ -106,4 +109,79 @@ export async function clearStoredMessages(chatId) {
   try {
     await notifee.cancelNotification(chatId);
   } catch (e) {}
+}
+
+const recentNotificationActions = new Map();
+
+export async function handleNotificationAction({ type, detail }) {
+  const { notification, pressAction, input } = detail || {};
+  const chatId = notification?.data?.chatId;
+
+  if (type === EventType.DISMISSED && chatId) {
+    try {
+      await notifee.cancelNotification(chatId);
+    } catch (_) {}
+    return;
+  }
+
+  if (type !== EventType.ACTION_PRESS || !chatId) return;
+
+  const actionId = pressAction?.id;
+  const textContent = (typeof input === 'string' ? input : (input?.text || input?.input || '')).trim();
+  const notifId = notification?.id || chatId;
+
+  const actionKey = `${notifId}:${actionId}:${textContent}`;
+  const lastAt = recentNotificationActions.get(actionKey) || 0;
+  if (Date.now() - lastAt < 3000) return;
+  recentNotificationActions.set(actionKey, Date.now());
+
+  try {
+    const token = await AsyncStorage.getItem('relay_token');
+    if (!token) {
+      await notifee.cancelNotification(notifId);
+      return;
+    }
+
+    const baseUrl = await getStoredOrFallbackApiUrl();
+
+    if (actionId === 'reply') {
+      if (!textContent) {
+        await notifee.cancelNotification(notifId);
+        return;
+      }
+      await axios.post(
+        `${baseUrl}/messages`,
+        { chatId, content: textContent, messageType: 'text' },
+        {
+          timeout: 15000,
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json',
+          },
+        }
+      );
+      await notifee.cancelNotification(notifId);
+    } else if (actionId === 'mark_as_read') {
+      await axios.put(
+        `${baseUrl}/messages/${chatId}/read`,
+        {},
+        {
+          timeout: 15000,
+          headers: { Authorization: `Bearer ${token}` },
+        }
+      );
+      await notifee.cancelNotification(notifId);
+    }
+  } catch (e) {
+    const errorMsg = e.response?.data?.message || e.message || 'Unknown network error';
+    try {
+      await notifee.displayNotification({
+        id: notifId,
+        title: '⚠️ Reply Failed',
+        body: errorMsg,
+        android: { channelId: 'relay-messages-v5', pressAction: { id: 'default' } },
+        data: { chatId },
+      });
+    } catch (_) {}
+  }
 }

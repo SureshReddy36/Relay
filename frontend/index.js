@@ -1,12 +1,12 @@
 import { registerRootComponent } from 'expo';
 import React from 'react';
-import { AppState } from 'react-native';
 import { getMessaging, setBackgroundMessageHandler } from '@react-native-firebase/messaging';
 import notifee, { AndroidStyle, AndroidImportance, EventType } from '@notifee/react-native';
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import axios from 'axios';
 import { getStoredOrFallbackApiUrl } from './src/services/configService';
+import { handleNotificationAction } from './src/services/notificationHelper';
 
 // ═══════════════════════════════════════════════════════════════
 // INLINE notification display — no external module imports
@@ -136,73 +136,7 @@ async function showNotification(chatId, sender, chat, title, rawBody, imageUrl) 
 // Notifee Background Event Handler (Reply / Mark as Read / Dismiss)
 // ═══════════════════════════════════════════════════════════════
 notifee.onBackgroundEvent(async ({ type, detail }) => {
-  const { notification, pressAction, input } = detail;
-  const chatId = notification?.data?.chatId;
-
-  if (type === EventType.DISMISSED && chatId) {
-    try { 
-      await notifee.cancelNotification(chatId); 
-    } catch (e) {}
-    return;
-  }
-
-  if (type === EventType.ACTION_PRESS && chatId) {
-    if (AppState.currentState === 'active') return;
-    const notifId = notification?.id || chatId;
-    try {
-      const token = await AsyncStorage.getItem('relay_token');
-      if (!token) {
-        await notifee.cancelNotification(notifId);
-        return;
-      }
-
-      if (pressAction?.id === 'reply' && input) {
-        const baseUrl = await getStoredOrFallbackApiUrl();
-        const textContent = (typeof input === 'string' ? input : (input.text || input.input || '')).trim();
-        if (!textContent) {
-          await notifee.cancelNotification(notifId);
-          return;
-        }
-        // Use axios instead of fetch for bulletproof headless requests
-        await axios.post(`${baseUrl}/messages`, {
-          chatId: chatId,
-          content: textContent,
-          messageType: 'text'
-        }, {
-          timeout: 15000,
-          headers: {
-            'Authorization': `Bearer ${token}`,
-            'Content-Type': 'application/json'
-          }
-        });
-
-        // Clear the reply spinner and append the sent reply to the notification
-        await showNotification(chatId,
-          { displayName: 'You' },
-          null, notification.title || 'Chat', textContent, null);
-
-      } else if (pressAction?.id === 'mark_as_read') {
-        const baseUrl = await getStoredOrFallbackApiUrl();
-        await axios.put(`${baseUrl}/messages/${chatId}/read`, {}, {
-          timeout: 15000,
-          headers: {
-            'Authorization': `Bearer ${token}`
-          }
-        });
-        await notifee.cancelNotification(notifId);
-      }
-    } catch (e) {
-      const errorMsg = e.response?.data?.message || e.message || 'Unknown network error';
-      // Clear the spinner immediately by updating the notification with an error message
-      await notifee.displayNotification({
-        id: notifId,
-        title: '⚠️ Reply Failed',
-        body: errorMsg,
-        android: { channelId: 'relay-messages-v5', pressAction: { id: 'default' } },
-        data: { chatId }
-      });
-    }
-  }
+  await handleNotificationAction({ type, detail });
 });
 
 // ═══════════════════════════════════════════════════════════════

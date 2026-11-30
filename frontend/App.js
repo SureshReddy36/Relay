@@ -154,40 +154,12 @@ export default function App() {
     if (notifee) {
       try {
         unsubscribe = notifee.onForegroundEvent(async ({ type, detail }) => {
-          const chatId = detail.notification?.data?.chatId;
-          if (type === EventType?.ACTION_PRESS && chatId) {
-            if (AppState.currentState !== 'active') return;
-            const actionId = detail.pressAction?.id;
-            const notifId = detail.notification?.id || chatId;
-            try {
-              const api = require('./src/services/api').default;
-              if (!api.defaults.headers.common['Authorization']) {
-                const token = await AsyncStorage.getItem('relay_token');
-                if (token) api.defaults.headers.common['Authorization'] = `Bearer ${token}`;
-              }
-              if (actionId === 'reply' && detail.input) {
-                const textContent = (typeof detail.input === 'string'
-                  ? detail.input
-                  : (detail.input.text || detail.input.input || '')).trim();
-                if (textContent) {
-                  await api.post('/messages', {
-                    chatId,
-                    content: textContent,
-                    messageType: 'text',
-                  });
-                }
-              } else if (actionId === 'mark_as_read') {
-                await api.put(`/messages/${chatId}/read`, {});
-              }
-            } catch (e) {
-              console.log('Notifee foreground action failed:', e.message);
-            } finally {
-              try {
-                await notifee.cancelNotification(notifId);
-              } catch (_) {}
-            }
+          if (type === EventType?.ACTION_PRESS || type === EventType?.DISMISSED) {
+            const { handleNotificationAction } = require('./src/services/notificationHelper');
+            await handleNotificationAction({ type, detail });
             return;
           }
+          const chatId = detail.notification?.data?.chatId;
           if (type === EventType?.PRESS && chatId) {
             // Clear stored messages — user is reading the chat now
             try {
