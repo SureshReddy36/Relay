@@ -100,14 +100,6 @@ async function showNotification(chatId, sender, chat, title, rawBody, imageUrl) 
         },
         actions: [
           {
-            title: 'Reply',
-            pressAction: { id: 'reply' },
-            input: {
-              allowFreeFormInput: true,
-              placeholder: 'Reply...',
-            },
-          },
-          {
             title: '✓ Mark as Read',
             pressAction: { id: 'mark_as_read' },
           },
