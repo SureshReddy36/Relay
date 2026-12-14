@@ -33,14 +33,26 @@ function processUpdate() {
   }
 
   console.log('\n📦 1. Sending OTA Update to all users...');
+  const singleLineSummary = message
+    .replace(/\r?\n+/g, ' | ')
+    .replace(/"/g, '\\"')
+    .trim()
+    .slice(0, 200);
+
   try {
     console.log('Pushing to production branch...');
-    execSync(`cd frontend && npx eas update --branch production --message "${message.replace(/"/g, '\\"')}" --clear-cache`, { stdio: 'inherit' });
+    execSync(`npx eas update --branch production --environment production --message "${singleLineSummary}" --clear-cache --non-interactive`, {
+      cwd: './frontend',
+      stdio: 'inherit',
+    });
     console.log('Pushing to preview branch...');
-    execSync(`cd frontend && npx eas update --branch preview --message "${message.replace(/"/g, '\\"')}" --clear-cache`, { stdio: 'inherit' });
+    execSync(`npx eas update --branch preview --environment preview --message "${singleLineSummary}" --clear-cache --non-interactive`, {
+      cwd: './frontend',
+      stdio: 'inherit',
+    });
     console.log('✅ OTA Update published successfully!');
   } catch (e) {
-    console.log('❌ Failed to publish OTA update.');
+    console.log('❌ Failed to publish OTA update.', e.message);
     process.exit(1);
   }
 
