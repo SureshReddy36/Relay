@@ -1,8 +1,9 @@
-import React, { useRef, useEffect } from 'react';
+import React, { useRef, useEffect, useState } from 'react';
 import {
   View, Text, StyleSheet, Modal, TouchableOpacity,
   Animated, Dimensions, Pressable,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { Colors } from '../theme/colors';
 
@@ -59,11 +60,22 @@ export function secondsToLabel(s) {
   return opt ? opt.label : 'Off';
 }
 
-export default function DisappearingMsgSheet({ visible, currentSeconds = 0, onSelect, onClose }) {
+export default function DisappearingMsgSheet({
+  visible,
+  currentSeconds = 0,
+  personalSeconds = 0,
+  isGroup = false,
+  isGroupAdmin = false,
+  onSelect,
+  onClose,
+}) {
+  const insets = useSafeAreaInsets();
   const slideAnim = useRef(new Animated.Value(SCREEN_H)).current;
+  const [activeTab, setActiveTab] = useState('personal'); // 'personal' | 'group'
 
   useEffect(() => {
     if (visible) {
+      setActiveTab(isGroup ? (isGroupAdmin ? 'group' : 'personal') : 'group');
       Animated.spring(slideAnim, {
         toValue: 0, useNativeDriver: true, bounciness: 3,
       }).start();
@@ -72,12 +84,17 @@ export default function DisappearingMsgSheet({ visible, currentSeconds = 0, onSe
         toValue: SCREEN_H, duration: 220, useNativeDriver: true,
       }).start();
     }
-  }, [visible]);
+  }, [visible, isGroup, isGroupAdmin]);
 
   const handleSelect = (seconds) => {
-    onSelect?.(seconds);
+    const scope = isGroup ? activeTab : 'group';
+    if (isGroup && scope === 'group' && !isGroupAdmin) return;
+    onSelect?.(seconds, scope);
     onClose?.();
   };
+
+  const displayedCurrent = isGroup && activeTab === 'personal' ? personalSeconds : currentSeconds;
+  const isReadOnlyGroupTab = isGroup && activeTab === 'group' && !isGroupAdmin;
 
   return (
     <Modal
@@ -90,18 +107,54 @@ export default function DisappearingMsgSheet({ visible, currentSeconds = 0, onSe
       {/* Backdrop */}
       <Pressable style={styles.backdrop} onPress={onClose} />
 
-      <Animated.View style={[styles.sheet, { transform: [{ translateY: slideAnim }] }]}>
+      <Animated.View style={[styles.sheet, { paddingBottom: (insets.bottom || 0) + 18, transform: [{ translateY: slideAnim }] }]}>
         {/* Handle */}
         <View style={styles.handle} />
 
         {/* Title */}
         <Text style={styles.title}>Disappearing Messages</Text>
 
+        {isGroup && (
+          <>
+            {/* Active status summary */}
+            <Text style={styles.activeSummary}>
+              Group-wide: {secondsToLabel(currentSeconds)}  •  Personal: {secondsToLabel(personalSeconds)}
+            </Text>
+
+            {/* Scope tabs */}
+            <View style={styles.tabRow}>
+              <TouchableOpacity
+                style={[styles.tabBtn, activeTab === 'personal' && styles.tabBtnActive]}
+                onPress={() => setActiveTab('personal')}
+                activeOpacity={0.8}
+              >
+                <Text style={[styles.tabText, activeTab === 'personal' && styles.tabTextActive]}>
+                  Personal (Just Me)
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.tabBtn, activeTab === 'group' && styles.tabBtnActive]}
+                onPress={() => setActiveTab('group')}
+                activeOpacity={0.8}
+              >
+                <Text style={[styles.tabText, activeTab === 'group' && styles.tabTextActive]}>
+                  Group-wide {!isGroupAdmin ? '🔒' : ''}
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            {isReadOnlyGroupTab && (
+              <Text style={styles.readOnlyNote}>
+                Only the group owner or admins can change group-wide settings. Switch to "Personal" to set your own timer.
+              </Text>
+            )}
+          </>
+        )}
+
         {/* Options */}
-        <View style={styles.optionsList}>
-          {DISAPPEAR_OPTIONS.map((opt, idx) => {
-            const isSelected = currentSeconds === opt.seconds;
-            const isFirst    = idx === 0;
+        <View style={[styles.optionsList, isReadOnlyGroupTab && { opacity: 0.55 }]}>
+          {DISAPPEAR_OPTIONS.map((opt) => {
+            const isSelected = displayedCurrent === opt.seconds;
             return (
               <TouchableOpacity
                 key={opt.key}
@@ -110,6 +163,7 @@ export default function DisappearingMsgSheet({ visible, currentSeconds = 0, onSe
                   isSelected && styles.optionSelected,
                   !isSelected && styles.optionNormal,
                 ]}
+                disabled={isReadOnlyGroupTab}
                 onPress={() => handleSelect(opt.seconds)}
                 activeOpacity={0.7}
               >
@@ -168,8 +222,51 @@ const styles = StyleSheet.create({
   },
   title: {
     fontSize: 17, fontWeight: '700', color: '#FFF',
-    textAlign: 'center', marginBottom: 18,
+    textAlign: 'center', marginBottom: 10,
     paddingHorizontal: 20,
+  },
+  activeSummary: {
+    fontSize: 12,
+    color: Colors.primary,
+    textAlign: 'center',
+    fontWeight: '600',
+    marginBottom: 12,
+    paddingHorizontal: 16,
+  },
+  tabRow: {
+    flexDirection: 'row',
+    marginHorizontal: 16,
+    marginBottom: 12,
+    backgroundColor: Colors.dark.card,
+    borderRadius: 12,
+    padding: 4,
+    borderWidth: 1,
+    borderColor: Colors.dark.border,
+  },
+  tabBtn: {
+    flex: 1,
+    paddingVertical: 8,
+    borderRadius: 9,
+    alignItems: 'center',
+  },
+  tabBtnActive: {
+    backgroundColor: Colors.primary,
+  },
+  tabText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: Colors.dark.muted,
+  },
+  tabTextActive: {
+    color: '#FFF',
+    fontWeight: '700',
+  },
+  readOnlyNote: {
+    fontSize: 12,
+    color: Colors.dark.muted,
+    textAlign: 'center',
+    marginHorizontal: 20,
+    marginBottom: 10,
   },
   optionsList: {
     marginHorizontal: 16,

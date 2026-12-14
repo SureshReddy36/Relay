@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { View, Text, StyleSheet, Image, TouchableOpacity, ActivityIndicator, ScrollView } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { Colors } from '../../theme/colors';
@@ -8,6 +9,7 @@ import useAuthStore from '../../store/useAuthStore';
 import useChatStore from '../../store/useChatStore';
 
 export default function GroupPreviewScreen({ route, navigation }) {
+  const insets = useSafeAreaInsets();
   const { groupId } = route.params;
   const { user } = useAuthStore();
   const [loading, setLoading] = useState(true);
@@ -69,7 +71,7 @@ export default function GroupPreviewScreen({ route, navigation }) {
       <View style={[styles.container, { justifyContent: 'center', alignItems: 'center', padding: 20 }]}>
         <Ionicons name="alert-circle-outline" size={64} color="#EF4444" />
         <Text style={styles.errorText}>{error || 'Group not found'}</Text>
-        <TouchableOpacity style={styles.backBtn} onPress={() => navigation.goBack()}>
+        <TouchableOpacity style={styles.backBtn} onPress={() => navigation.canGoBack() ? navigation.goBack() : navigation.navigate('Tabs')}>
           <Text style={styles.backBtnText}>Go Back</Text>
         </TouchableOpacity>
       </View>
@@ -79,14 +81,14 @@ export default function GroupPreviewScreen({ route, navigation }) {
   return (
     <View style={styles.container}>
       {/* Header */}
-      <View style={styles.header}>
-        <TouchableOpacity style={styles.backArrow} onPress={() => navigation.goBack()}>
+      <View style={[styles.header, { paddingTop: (insets.top || 0) + 12 }]}>
+        <TouchableOpacity style={styles.backArrow} onPress={() => navigation.canGoBack() ? navigation.goBack() : navigation.navigate('Tabs')}>
           <Ionicons name="arrow-back" size={24} color="#FFF" />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Group Preview</Text>
       </View>
 
-      <ScrollView contentContainerStyle={styles.scrollContent}>
+      <ScrollView contentContainerStyle={[styles.scrollContent, { paddingBottom: (insets.bottom || 0) + 100 }]}>
         {/* Avatar */}
         <View style={styles.avatarContainer}>
           {preview.groupPicture ? (
@@ -151,7 +153,7 @@ export default function GroupPreviewScreen({ route, navigation }) {
       </ScrollView>
 
       {/* Bottom Action Area */}
-      <View style={styles.bottomBar}>
+      <View style={[styles.bottomBar, { paddingBottom: (insets.bottom || 0) + 16 }]}>
         {preview.isMember ? (
           <TouchableOpacity 
             style={[styles.joinBtn, { backgroundColor: Colors.dark.border }]} 

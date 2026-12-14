@@ -408,7 +408,7 @@ export default function StoryViewerScreen({ route, navigation }) {
               <Ionicons name="trash-outline" size={22} color="#EF4444" />
             </TouchableOpacity>
           )}
-          <TouchableOpacity onPress={() => navigation.goBack()} style={styles.closeBtn}>
+          <TouchableOpacity onPress={() => navigation.canGoBack() ? navigation.goBack() : navigation.navigate('Tabs')} style={styles.closeBtn}>
             <Ionicons name="close" size={28} color="#FFF" />
           </TouchableOpacity>
         </View>

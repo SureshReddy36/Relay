@@ -125,8 +125,9 @@ setInterval(async () => {
     const Message = require('./models/Message');
     const { deleteMessagePermanently } = require('./utils/messageCleanup');
 
+    const now = new Date();
     const expiredMessages = await Message.find({
-      expiresAt: { $lte: new Date() },
+      expiresAt: { $lte: now },
       deletedForEveryone: { $ne: true }
     });
 
@@ -140,8 +141,36 @@ setInterval(async () => {
       });
     }
 
-    if (expiredMessages.length) {
-      console.log(`[Cleanup] Removed ${expiredMessages.length} expired message(s)`);
+    // Per-user personal disappearing messages in groups
+    const personalExpiredMsgs = await Message.find({
+      'userExpirations.expiresAt': { $lte: now },
+      deletedForEveryone: { $ne: true },
+    });
+
+    for (const msg of personalExpiredMsgs) {
+      const expiredEntries = (msg.userExpirations || []).filter(e => new Date(e.expiresAt) <= now);
+      if (expiredEntries.length === 0) continue;
+
+      const expiredUserIds = expiredEntries.map(e => e.user);
+      await Message.updateOne(
+        { _id: msg._id },
+        {
+          $addToSet: { deletedBy: { $each: expiredUserIds } },
+          $pull: { userExpirations: { expiresAt: { $lte: now } } },
+        }
+      );
+
+      expiredUserIds.forEach((uId) => {
+        io.to(uId.toString()).emit('message_deleted', {
+          messageId: msg._id,
+          chatId: msg.chat,
+          forEveryone: false,
+        });
+      });
+    }
+
+    if (expiredMessages.length || personalExpiredMsgs.length) {
+      console.log(`[Cleanup] Removed ${expiredMessages.length} global and ${personalExpiredMsgs.length} personal expired message(s)`);
     }
   } catch (err) {
     console.error('Message cleanup job error:', err);

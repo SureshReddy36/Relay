@@ -428,7 +428,7 @@ export default function ChatsListScreen({ navigation }) {
       {/* ── Long Press Modal (Vertical Bottom Sheet) ─────────────────────────── */}
       <Modal visible={!!longPressChat} transparent animationType="slide" onRequestClose={() => setLongPressChat(null)}>
         <TouchableOpacity style={styles.sheetOverlay} activeOpacity={1} onPress={() => setLongPressChat(null)}>
-          <View style={styles.sheetContainer}>
+          <View style={[styles.sheetContainer, { paddingBottom: (insets.bottom || 0) + 20 }]}>
             <View style={styles.sheetHandle} />
             {longPressChat && (
               <>
@@ -599,7 +599,7 @@ export default function ChatsListScreen({ navigation }) {
       {/* ── Friend Requests Modal ─────────────────────────────────────────── */}
       <Modal visible={showRequestsModal} transparent animationType="slide" onRequestClose={() => setShowRequestsModal(false)}>
         <TouchableOpacity style={styles.sheetOverlay} activeOpacity={1} onPress={() => setShowRequestsModal(false)}>
-          <View style={styles.sheetContainer} onStartShouldSetResponder={() => true}>
+          <View style={[styles.sheetContainer, { paddingBottom: (insets.bottom || 0) + 20 }]} onStartShouldSetResponder={() => true}>
             <View style={styles.sheetHandle} />
             <Text style={[styles.sheetTitle, { color: Colors.primary }]}>Friend Requests ({friendRequestsCount})</Text>
 
@@ -694,7 +694,7 @@ export default function ChatsListScreen({ navigation }) {
 
       {/* ── Floating Action Button ─────────────────────────────────────────── */}
       {!selectionMode && (
-        <View style={styles.fabContainer}>
+        <View style={[styles.fabContainer, { bottom: Math.max(insets.bottom, 8) + 16 }]}>
           {isFabOpen && (
             <View style={styles.fabOptions}>
               <TouchableOpacity

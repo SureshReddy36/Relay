@@ -36,6 +36,13 @@ const messageSchema = new mongoose.Schema(
     isSelfDestructing: { type: Boolean, default: false },
     destructAfterSeconds: { type: Number, default: 0 },
     expiresAt: { type: Date, default: null },
+    // Per-user personal disappearing expiration (for group members' personal settings)
+    userExpirations: [
+      {
+        user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+        expiresAt: { type: Date, required: true },
+      },
+    ],
     // E2E encrypted secret chat
     isEncrypted: { type: Boolean, default: false },
     encryptedContent: { type: String, default: '' },

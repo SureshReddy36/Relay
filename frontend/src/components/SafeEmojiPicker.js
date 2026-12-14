@@ -4,6 +4,7 @@ import {
   Modal, Pressable, StyleSheet, Dimensions,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import emojisByCategory from 'rn-emoji-keyboard/src/assets/emojis.json';
 import { Colors } from '../theme/colors';
 
@@ -133,11 +134,12 @@ export function SafeEmojiKeyboard({ onEmojiSelected, hideSearch = false }) {
 }
 
 export function SafeEmojiModal({ open, onClose, onEmojiSelected }) {
+  const insets = useSafeAreaInsets();
   if (!open) return null;
   return (
     <Modal visible={open} transparent animationType="slide" onRequestClose={onClose}>
       <Pressable style={styles.modalOverlay} onPress={onClose}>
-        <Pressable style={styles.modalSheet} onPress={() => {}}>
+        <Pressable style={[styles.modalSheet, { paddingBottom: insets.bottom || 8 }]} onPress={() => {}}>
           <View style={styles.sheetHandle} />
           <View style={styles.modalHeader}>
             <Text style={styles.modalTitle}>Pick a Reaction</Text>

@@ -41,6 +41,13 @@ const chatSchema = new mongoose.Schema(
     allowDirectMessages: { type: Boolean, default: true },
     // Disappearing messages (seconds, 0 = off)
     disappearAfter: { type: Number, default: 0 },
+    // Per-member personal disappearing message settings (for group chats)
+    userDisappearSettings: [
+      {
+        user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+        seconds: { type: Number, default: 0 },
+      },
+    ],
     // Custom Chat Theme
     theme: { type: String, default: 'default' },
     // Security

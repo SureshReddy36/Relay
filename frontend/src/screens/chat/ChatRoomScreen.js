@@ -135,6 +135,8 @@ export default function ChatRoomScreen({ route, navigation }) {
   const [showSearch, setShowSearch] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [showDisappear, setShowDisappear] = useState(false);
+  const [showChatMenu, setShowChatMenu] = useState(false);
+  const [isMenuActionLoading, setIsMenuActionLoading] = useState(false);
   const [showEmoji, setShowEmoji] = useState(false);
   const [isInputFocused, setIsInputFocused] = useState(false);
   const [showPollModal, setShowPollModal] = useState(false);
@@ -980,9 +982,17 @@ export default function ChatRoomScreen({ route, navigation }) {
       : Colors.dark.muted;
 
   const disappearSeconds = chat.disappearAfter || 0;
-  const disappearIcon = disappearSeconds === -1 ? 'eye-outline' :
-    disappearSeconds === 86400 ? 'time-outline' :
-      disappearSeconds === 604800 ? 'calendar-outline' : null;
+  const personalDisappearSeconds = chat.isGroupChat
+    ? (chat.userDisappearSettings?.find(
+        s => (s.user?._id || s.user)?.toString() === user?._id?.toString()
+      )?.seconds || 0)
+    : 0;
+  const effectiveDisappearSeconds =
+    disappearSeconds > 0 && personalDisappearSeconds > 0
+      ? Math.min(disappearSeconds, personalDisappearSeconds)
+      : disappearSeconds || personalDisappearSeconds;
+  const disappearIcon = effectiveDisappearSeconds === -1 ? 'eye-outline' :
+    effectiveDisappearSeconds > 0 ? 'time-outline' : null;
 
   // Group chats use GROUP_THEMES; personal chats use CHAT_THEMES
   const allThemes = chat.isGroupChat ? [...GROUP_THEMES, ...CHAT_THEMES] : CHAT_THEMES;
@@ -1155,22 +1165,29 @@ export default function ChatRoomScreen({ route, navigation }) {
               placeholderTextColor={Colors.dark.muted}
               value={searchQuery}
               onChangeText={setSearchQuery}
+              autoFocus
               returnKeyType="search"
             />
             {searchQuery.length > 0 && (
-              <TouchableOpacity onPress={() => setSearchQuery('')}>
-                <Ionicons name="close-circle" size={17} color={Colors.dark.muted} />
-              </TouchableOpacity>
-            )}
-            {searchQuery && (
               <Text style={styles.searchCount}>
                 {displayMessages.length} result{displayMessages.length !== 1 ? 's' : ''}
               </Text>
             )}
+            <TouchableOpacity
+              onPress={() => {
+                setSearchQuery('');
+                setShowSearch(false);
+                Keyboard.dismiss();
+              }}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              style={{ padding: 2 }}
+            >
+              <Ionicons name="close" size={20} color={Colors.dark.text} />
+            </TouchableOpacity>
           </View>
         ) : (
           <>
-            <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backBtn}>
+            <TouchableOpacity onPress={() => navigation.canGoBack() ? navigation.goBack() : navigation.navigate('Tabs')} style={styles.backBtn}>
               <Ionicons name="arrow-back" size={24} color={Colors.dark.text} />
             </TouchableOpacity>
 
@@ -1232,11 +1249,11 @@ export default function ChatRoomScreen({ route, navigation }) {
               {(!chat.isGroupChat && otherUser && otherUser.username !== 'mica_bot' && otherUser.username !== 'relay_bot' && otherUser.username !== 'relay') && (
                 (() => {
                   const isAlreadyFriend = otherUser?.isFriend ?? user?.friends?.some(f => (f._id || f).toString() === otherUser._id.toString());
+                  if (isAlreadyFriend) return null;
                   return (
                     <TouchableOpacity
                       style={styles.iconBtn}
                       onPress={async () => {
-                        if (isAlreadyFriend) return; // no-op, icon is just a tick
                         try {
                           await api.post(`/users/${otherUser._id}/friend-request`);
                           showAlert('✅', 'Friend request sent!');
@@ -1246,7 +1263,7 @@ export default function ChatRoomScreen({ route, navigation }) {
                       }}
                     >
                       <Ionicons
-                        name={isAlreadyFriend ? "checkmark-circle" : "person-add-outline"}
+                        name="person-add-outline"
                         size={22}
                         color={Colors.primary}
                       />
@@ -1265,18 +1282,7 @@ export default function ChatRoomScreen({ route, navigation }) {
                 return (
                   <TouchableOpacity
                     style={styles.iconBtn}
-                    onPress={() => {
-                      if (chat.isGroupChat) {
-                        const myId = user?._id;
-                        const isGroupOwner = chat.groupAdmin?._id === myId || chat.groupAdmin === myId;
-                        const isGroupAdmin = chat.admins?.some(a => (a._id || a) === myId) || isGroupOwner;
-                        if (!isGroupAdmin) {
-                          showAlert('Permission Denied', 'Only group admins and the owner can change disappearing messages settings.');
-                          return;
-                        }
-                      }
-                      setShowDisappear(true);
-                    }}
+                    onPress={() => setShowChatMenu(true)}
                   >
                     <Ionicons name="ellipsis-vertical" size={22} color={Colors.dark.text} />
                   </TouchableOpacity>
@@ -1672,18 +1678,257 @@ export default function ChatRoomScreen({ route, navigation }) {
         </KeyboardAvoidingView>
       </Modal>
 
+      {/* Three-dot (⋮) Chat Menu (attached to top-right header) */}
+      <Modal
+        visible={showChatMenu}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowChatMenu(false)}
+      >
+        <Pressable style={styles.chatMenuBackdrop} onPress={() => setShowChatMenu(false)}>
+          <Pressable
+            style={[
+              styles.chatMenuDropdown,
+              { top: (insets.top || StatusBar.currentHeight || 0) + 54 },
+            ]}
+            onPress={() => {}}
+          >
+            <View style={styles.chatMenuCard}>
+              {/* Disappearing Messages (both DM & Group) */}
+              <TouchableOpacity
+                style={styles.chatMenuRow}
+                disabled={isMenuActionLoading}
+                onPress={() => {
+                  setShowChatMenu(false);
+                  setTimeout(() => setShowDisappear(true), 120);
+                }}
+              >
+                <Ionicons name="time-outline" size={20} color={Colors.primary} />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.chatMenuLabel}>Disappearing Messages</Text>
+                  <Text style={styles.chatMenuSub}>
+                    {chat.isGroupChat
+                      ? `Group: ${disappearSeconds > 0 ? `${disappearSeconds}s` : 'Off'} • Personal: ${personalDisappearSeconds > 0 ? `${personalDisappearSeconds}s` : 'Off'}`
+                      : (disappearSeconds > 0 ? `Active (${disappearSeconds >= 86400 ? '24h' : `${disappearSeconds}s`})` : 'Off')}
+                  </Text>
+                </View>
+                <Ionicons name="chevron-forward" size={18} color={Colors.dark.muted} />
+              </TouchableOpacity>
+
+              <View style={styles.chatMenuDivider} />
+              <TouchableOpacity
+                style={styles.chatMenuRow}
+                disabled={isMenuActionLoading}
+                onPress={() => {
+                  setShowChatMenu(false);
+                  const myId = user?._id?.toString();
+                  const isOwner = chat.isGroupChat && (chat.groupAdmin?._id || chat.groupAdmin)?.toString() === myId;
+                  const isAdmin = chat.isGroupChat && (chat.admins?.some(a => (a._id || a)?.toString() === myId) || isOwner);
+
+                  const runClear = async (scope) => {
+                    setIsMenuActionLoading(true);
+                    try {
+                      await api.put(`/chats/${chat._id}/clear`, { scope });
+                      useChatStore.getState().setMessages(chat._id, []);
+                    } catch (e) {
+                      showAlert('Error', e.response?.data?.message || e.message || 'Failed to clear chat');
+                    } finally {
+                      setIsMenuActionLoading(false);
+                    }
+                  };
+
+                  if (chat.isGroupChat && isAdmin) {
+                    showAlert(
+                      'Clear Group Chat',
+                      'Clear messages only for yourself to save space, or wipe for everyone?',
+                      [
+                        { text: 'Cancel', style: 'cancel' },
+                        { text: 'Clear for Me', onPress: () => runClear('personal') },
+                        { text: 'Clear for Everyone', style: 'destructive', onPress: () => runClear('everyone') },
+                      ]
+                    );
+                  } else {
+                    showAlert(
+                      'Clear Chat',
+                      'Clear all messages in this chat for yourself? Other members will still see their messages.',
+                      [
+                        { text: 'Cancel', style: 'cancel' },
+                        { text: 'Clear for Me', style: 'destructive', onPress: () => runClear('personal') },
+                      ]
+                    );
+                  }
+                }}
+              >
+                <Ionicons name="brush-outline" size={20} color={Colors.dark.text} />
+                <Text style={styles.chatMenuLabel}>Clear Chat (For Me)</Text>
+              </TouchableOpacity>
+
+              {chat.isGroupChat && (
+                <>
+                  <View style={styles.chatMenuDivider} />
+                  <TouchableOpacity
+                    style={styles.chatMenuRow}
+                    disabled={isMenuActionLoading}
+                    onPress={() => {
+                      setShowChatMenu(false);
+                      showAlert(
+                        'Leave Group',
+                        `Are you sure you want to leave "${chat.chatName || 'this group'}"?`,
+                        [
+                          { text: 'Cancel', style: 'cancel' },
+                          {
+                            text: 'Leave',
+                            style: 'destructive',
+                            onPress: async () => {
+                              setIsMenuActionLoading(true);
+                              try {
+                                await api.put(`/chats/group/${chat._id}/leave`);
+                                useChatStore.getState().removeChat(chat._id);
+                                if (navigation.canGoBack()) navigation.goBack();
+                                else navigation.navigate('Tabs');
+                              } catch (e) {
+                                showAlert('Error', e.response?.data?.message || e.message || 'Failed to leave group');
+                              } finally {
+                                setIsMenuActionLoading(false);
+                              }
+                            },
+                          },
+                        ]
+                      );
+                    }}
+                  >
+                    <Ionicons name="exit-outline" size={20} color="#F59E0B" />
+                    <Text style={[styles.chatMenuLabel, { color: '#F59E0B' }]}>Leave Group</Text>
+                  </TouchableOpacity>
+                </>
+              )}
+
+              {(!chat.isGroupChat || (() => {
+                const myId = user?._id?.toString();
+                const isOwner = (chat.groupAdmin?._id || chat.groupAdmin)?.toString() === myId;
+                const isAdmin = chat.admins?.some(a => (a._id || a)?.toString() === myId) || isOwner;
+                return isAdmin;
+              })()) && (
+                <>
+                  <View style={styles.chatMenuDivider} />
+                  <TouchableOpacity
+                    style={styles.chatMenuRow}
+                    disabled={isMenuActionLoading}
+                    onPress={() => {
+                      setShowChatMenu(false);
+                      showAlert(
+                        'Delete Chat',
+                        chat.isGroupChat
+                          ? 'This will permanently delete the group and all its messages for everyone. Continue?'
+                          : 'This will permanently delete this chat and all its messages. Continue?',
+                        [
+                          { text: 'Cancel', style: 'cancel' },
+                          {
+                            text: 'Delete',
+                            style: 'destructive',
+                            onPress: async () => {
+                              setIsMenuActionLoading(true);
+                              try {
+                                await api.delete(`/chats/${chat._id}`);
+                                useChatStore.getState().removeChat(chat._id);
+                                if (navigation.canGoBack()) navigation.goBack();
+                                else navigation.navigate('Tabs');
+                              } catch (e) {
+                                showAlert('Error', e.response?.data?.message || e.message || 'Failed to delete chat');
+                              } finally {
+                                setIsMenuActionLoading(false);
+                              }
+                            },
+                          },
+                        ]
+                      );
+                    }}
+                  >
+                    <Ionicons name="trash-outline" size={20} color="#EF4444" />
+                    <Text style={[styles.chatMenuLabel, { color: '#EF4444' }]}>Delete Chat</Text>
+                  </TouchableOpacity>
+                </>
+              )}
+
+              {!chat.isGroupChat && otherUser && (
+                <>
+                  <View style={styles.chatMenuDivider} />
+                  <TouchableOpacity
+                    style={styles.chatMenuRow}
+                    disabled={isMenuActionLoading}
+                    onPress={() => {
+                      setShowChatMenu(false);
+                      showAlert(
+                        'Block User',
+                        `Block ${otherUser.displayName || otherUser.username}? They will no longer be able to message you.`,
+                        [
+                          { text: 'Cancel', style: 'cancel' },
+                          {
+                            text: 'Block',
+                            style: 'destructive',
+                            onPress: async () => {
+                              setIsMenuActionLoading(true);
+                              try {
+                                await api.post(`/users/${otherUser._id}/block`);
+                                const currentUser = useAuthStore.getState().user;
+                                if (currentUser) {
+                                  const updatedBlocked = [...(currentUser.blockedUsers || []), otherUser._id];
+                                  const updatedFriends = (currentUser.friends || []).filter(
+                                    f => (f._id || f).toString() !== otherUser._id.toString()
+                                  );
+                                  useAuthStore.getState().updateUser({ blockedUsers: updatedBlocked, friends: updatedFriends });
+                                }
+                                useChatStore.getState().removeChat(chat._id);
+                                showAlert('Blocked', `${otherUser.displayName || otherUser.username} has been blocked.`);
+                                if (navigation.canGoBack()) navigation.goBack();
+                                else navigation.navigate('Tabs');
+                              } catch (e) {
+                                showAlert('Error', e.response?.data?.message || e.message || 'Failed to block user');
+                              } finally {
+                                setIsMenuActionLoading(false);
+                              }
+                            },
+                          },
+                        ]
+                      );
+                    }}
+                  >
+                    <Ionicons name="ban-outline" size={20} color="#EF4444" />
+                    <Text style={[styles.chatMenuLabel, { color: '#EF4444' }]}>Block User</Text>
+                  </TouchableOpacity>
+                </>
+              )}
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
       {/* Disappearing messages sheet */}
       <DisappearingMsgSheet
         visible={showDisappear}
         currentSeconds={chat.disappearAfter || 0}
+        personalSeconds={personalDisappearSeconds}
+        isGroup={!!chat.isGroupChat}
+        isGroupAdmin={(() => {
+          if (!chat.isGroupChat) return false;
+          const myId = user?._id?.toString();
+          const isOwner = (chat.groupAdmin?._id || chat.groupAdmin)?.toString() === myId;
+          return isOwner || !!chat.admins?.some(a => (a._id || a)?.toString() === myId);
+        })()}
         onClose={() => setShowDisappear(false)}
-        onSelect={async (seconds) => {
+        onSelect={async (seconds, scope = 'group') => {
           try {
-            const res = await api.put(`/chats/${chat._id}/disappear`, { seconds });
-            if (res.data && res.data.message) {
-              addMessage(chat._id, res.data.message);
+            const res = await api.put(`/chats/${chat._id}/disappear`, { seconds, scope });
+            if (res.data?.scope === 'personal') {
+              useChatStore.getState().updateChat(chat._id, {
+                userDisappearSettings: res.data.userDisappearSettings,
+              });
+            } else {
+              if (res.data && res.data.message) {
+                addMessage(chat._id, res.data.message);
+              }
+              useChatStore.getState().updateChat(chat._id, { disappearAfter: seconds });
             }
-            useChatStore.getState().updateChat(chat._id, { disappearAfter: seconds });
           } catch (e) {
             const errorMsg = e.response?.data?.message || e.message || 'Failed to update timer';
             showAlert('Error', errorMsg);
@@ -2100,6 +2345,51 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.3,
     shadowRadius: 4,
   },
+
+  chatMenuBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.25)',
+  },
+  chatMenuDropdown: {
+    position: 'absolute',
+    right: 12,
+    width: 250,
+    elevation: 10,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.4,
+    shadowRadius: 12,
+  },
+  chatMenuCard: {
+    backgroundColor: Colors.dark.card,
+    borderRadius: 16,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: Colors.dark.border,
+  },
+  chatMenuRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 13,
+  },
+  chatMenuLabel: {
+    flex: 1,
+    fontSize: 14,
+    fontWeight: '600',
+    color: Colors.dark.text,
+  },
+  chatMenuSub: {
+    fontSize: 11,
+    color: Colors.dark.muted,
+    marginTop: 2,
+  },
+  chatMenuDivider: {
+    height: 0.5,
+    backgroundColor: Colors.dark.border,
+    marginLeft: 44,
+  },
   jumpUnreadText: {
     color: '#FFF',
     fontSize: 13,
@@ -2127,6 +2417,51 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.3,
     shadowRadius: 4,
+  },
+
+  chatMenuBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.25)',
+  },
+  chatMenuDropdown: {
+    position: 'absolute',
+    right: 12,
+    width: 250,
+    elevation: 10,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.4,
+    shadowRadius: 12,
+  },
+  chatMenuCard: {
+    backgroundColor: Colors.dark.card,
+    borderRadius: 16,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: Colors.dark.border,
+  },
+  chatMenuRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 13,
+  },
+  chatMenuLabel: {
+    flex: 1,
+    fontSize: 14,
+    fontWeight: '600',
+    color: Colors.dark.text,
+  },
+  chatMenuSub: {
+    fontSize: 11,
+    color: Colors.dark.muted,
+    marginTop: 2,
+  },
+  chatMenuDivider: {
+    height: 0.5,
+    backgroundColor: Colors.dark.border,
+    marginLeft: 44,
   },
 
   // ── Typing indicator ──────────────────────────────────────────────────────
@@ -2252,6 +2587,51 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.3,
     shadowRadius: 4,
+  },
+
+  chatMenuBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.25)',
+  },
+  chatMenuDropdown: {
+    position: 'absolute',
+    right: 12,
+    width: 250,
+    elevation: 10,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.4,
+    shadowRadius: 12,
+  },
+  chatMenuCard: {
+    backgroundColor: Colors.dark.card,
+    borderRadius: 16,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: Colors.dark.border,
+  },
+  chatMenuRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 13,
+  },
+  chatMenuLabel: {
+    flex: 1,
+    fontSize: 14,
+    fontWeight: '600',
+    color: Colors.dark.text,
+  },
+  chatMenuSub: {
+    fontSize: 11,
+    color: Colors.dark.muted,
+    marginTop: 2,
+  },
+  chatMenuDivider: {
+    height: 0.5,
+    backgroundColor: Colors.dark.border,
+    marginLeft: 44,
   },
   recorderActionBtnText: {
     fontSize: 13,

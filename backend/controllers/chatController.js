@@ -843,6 +843,32 @@ const leaveGroup = asyncHandler(async (req, res) => {
   }
 
   await chat.save();
+
+  const io = req.app.get('io');
+  const leavingUser = await User.findById(req.user._id).select('username displayName');
+  const sysMsg = await Message.create({
+    sender: req.user._id,
+    chat: chat._id,
+    content: `${leavingUser?.displayName || leavingUser?.username || 'A member'} left the group`,
+    isSystemMessage: true,
+    messageType: 'system',
+  });
+  chat.latestMessage = sysMsg._id;
+  await chat.save();
+
+  const fullMsg = await Message.findById(sysMsg._id).populate('sender', 'username displayName profilePicture');
+  const updatedChat = await Chat.findById(chat._id)
+    .populate('users', '-password -recoveryCodes')
+    .populate('groupAdmin admins', 'username displayName profilePicture');
+
+  if (io) {
+    io.to(req.user._id.toString()).emit('chat_deleted', { chatId: chat._id.toString() });
+    chat.users.forEach((uId) => {
+      io.to(uId.toString()).emit('new_message', fullMsg);
+      io.to(uId.toString()).emit('chat_updated', updatedChat);
+    });
+  }
+
   res.status(200).json({ success: true, message: 'Left group' });
 });
 
@@ -938,41 +964,79 @@ const searchPublicChats = asyncHandler(async (req, res) => {
 // @route PUT /api/chats/:id/disappear
 // @access Private
 const setDisappearTimer = asyncHandler(async (req, res) => {
-  const { seconds } = req.body; // 0=off, 3600=1h, 86400=24h, 604800=7d
+  const { seconds, scope } = req.body; // scope: 'group' | 'personal'
+  const parsedSeconds = Number(seconds);
+  if (Number.isNaN(parsedSeconds) || parsedSeconds < 0) {
+    res.status(400);
+    throw new Error('Invalid disappearing timer value');
+  }
+
   const chat = await Chat.findById(req.params.id);
   if (!chat) { res.status(404); throw new Error('Chat not found'); }
   if (!chat.users.map(u => u.toString()).includes(req.user._id.toString())) {
     res.status(403); throw new Error('Not a member of this chat');
   }
 
+  const isPersonalScope = chat.isGroupChat && scope === 'personal';
+
+  if (isPersonalScope) {
+    if (!Array.isArray(chat.userDisappearSettings)) chat.userDisappearSettings = [];
+    const existingIdx = chat.userDisappearSettings.findIndex(
+      s => s.user && s.user.toString() === req.user._id.toString()
+    );
+    if (parsedSeconds === 0) {
+      if (existingIdx !== -1) chat.userDisappearSettings.splice(existingIdx, 1);
+    } else if (existingIdx !== -1) {
+      chat.userDisappearSettings[existingIdx].seconds = parsedSeconds;
+    } else {
+      chat.userDisappearSettings.push({ user: req.user._id, seconds: parsedSeconds });
+    }
+    await chat.save();
+
+    const fullChat = await Chat.findById(chat._id)
+      .populate('users', '-password -recoveryCodes')
+      .populate('groupAdmin admins', 'username displayName profilePicture');
+
+    const io = req.app.get('io');
+    if (io) {
+      io.to(req.user._id.toString()).emit('chat_updated', fullChat);
+    }
+
+    return res.status(200).json({
+      success: true,
+      scope: 'personal',
+      personalDisappearAfter: parsedSeconds,
+      disappearAfter: chat.disappearAfter,
+      userDisappearSettings: chat.userDisappearSettings,
+    });
+  }
 
   if (chat.isGroupChat) {
     const isOwner = chat.groupAdmin && chat.groupAdmin.toString() === req.user._id.toString();
     const isAdmin = chat.admins && chat.admins.map(a => a.toString()).includes(req.user._id.toString());
     if (!isOwner && !isAdmin) {
       res.status(403);
-      throw new Error('Only group admins or the owner can change disappearing messages settings');
+      throw new Error('Only group admins or the owner can change group-wide disappearing messages settings');
     }
   }
-  chat.disappearAfter = seconds || 0;
+  chat.disappearAfter = parsedSeconds || 0;
   await chat.save();
 
   // Create system message
   let timeLabel = 'Off';
-  if (seconds === -1) timeLabel = 'After seen';
-  else if (seconds === 5) timeLabel = '5 seconds';
-  else if (seconds === 10) timeLabel = '10 seconds';
-  else if (seconds === 20) timeLabel = '20 seconds';
-  else if (seconds === 30) timeLabel = '30 seconds';
-  else if (seconds === 3600) timeLabel = '1 Hour';
-  else if (seconds === 86400) timeLabel = '24 hours';
-  else if (seconds === 604800) timeLabel = '7 days';
+  if (parsedSeconds === 5) timeLabel = '5 seconds';
+  else if (parsedSeconds === 10) timeLabel = '10 seconds';
+  else if (parsedSeconds === 20) timeLabel = '20 seconds';
+  else if (parsedSeconds === 30) timeLabel = '30 seconds';
+  else if (parsedSeconds === 3600) timeLabel = '1 Hour';
+  else if (parsedSeconds === 86400) timeLabel = '24 hours';
+  else if (parsedSeconds === 604800) timeLabel = '7 days';
 
   const user = await User.findById(req.user._id);
   const sysMsg = await Message.create({
     sender: req.user._id,
     chat: chat._id,
-    content: `${user.username} set disappearing messages to ${timeLabel}`,
+    content: `${user.displayName || user.username} set ${chat.isGroupChat ? 'group ' : ''}disappearing messages to ${timeLabel}`,
     isSystemMessage: true,
     messageType: 'system',
   });
@@ -981,11 +1045,11 @@ const setDisappearTimer = asyncHandler(async (req, res) => {
   await chat.save();
 
   const fullMsg = await Message.findById(sysMsg._id).populate('sender', 'username displayName profilePicture');
-  
+
   const fullChat = await Chat.findById(chat._id)
     .populate('users', '-password -recoveryCodes')
     .populate('groupAdmin admins', 'username displayName profilePicture');
-  
+
   const io = req.app.get('io');
   if (io) {
     chat.users.forEach((userId) => {
@@ -994,11 +1058,12 @@ const setDisappearTimer = asyncHandler(async (req, res) => {
     });
   }
 
-  res.status(200).json({ success: true, disappearAfter: chat.disappearAfter, message: fullMsg });
+  res.status(200).json({ success: true, scope: 'group', disappearAfter: chat.disappearAfter, message: fullMsg });
 });
 
 const clearChat = asyncHandler(async (req, res) => {
   const { id } = req.params;
+  const { scope } = req.body || {}; // 'personal' | 'everyone'
   const chat = await Chat.findById(id);
 
   if (!chat) {
@@ -1006,7 +1071,13 @@ const clearChat = asyncHandler(async (req, res) => {
     throw new Error('Chat not found');
   }
 
-  // If group chat and user is admin, wipe for everyone
+  const isParticipant = chat.users.some(uId => uId.toString() === req.user._id.toString());
+  if (!isParticipant) {
+    res.status(403);
+    throw new Error('Not a member of this chat');
+  }
+
+  // If group chat and user is admin, wipe for everyone ONLY if scope !== 'personal'
   const isGroupAdmin = chat.isGroupChat && (
     chat.admins.some(adminId => adminId.toString() === req.user._id.toString()) ||
     chat.groupAdmin?.toString() === req.user._id.toString()
@@ -1014,12 +1085,23 @@ const clearChat = asyncHandler(async (req, res) => {
 
   const Message = require('../models/Message');
 
-  if (chat.isGroupChat && isGroupAdmin) {
+  if (scope === 'everyone' && (!chat.isGroupChat || !isGroupAdmin)) {
+    res.status(403);
+    throw new Error('Only group admins or the owner can clear chat for everyone');
+  }
+
+  if (chat.isGroupChat && isGroupAdmin && scope !== 'personal') {
     // Wipe for everyone
     await Message.updateMany(
       { chat: chat._id },
       { $addToSet: { deletedBy: { $each: chat.users } } }
     );
+    const io = req.app.get('io');
+    if (io) {
+      chat.users.forEach((uId) => {
+        io.to(uId.toString()).emit('chat_cleared', { chatId: chat._id.toString() });
+      });
+    }
     
     // Add system message
     const BotManager = require('../utils/BotManager');
@@ -1052,6 +1134,10 @@ const clearChat = asyncHandler(async (req, res) => {
       { chat: chat._id },
       { $addToSet: { deletedBy: req.user._id } }
     );
+    const io = req.app.get('io');
+    if (io) {
+      io.to(req.user._id.toString()).emit('chat_cleared', { chatId: chat._id.toString() });
+    }
     res.json({ success: true, wipedForEveryone: false });
   }
 });
@@ -1071,6 +1157,16 @@ const deleteChat = asyncHandler(async (req, res) => {
   if (!isParticipant) {
     res.status(403);
     throw new Error('You are not authorized to delete this chat');
+  }
+
+  // For group chats, enforce owner/admin permission before deleting the entire group
+  if (chat.isGroupChat) {
+    const isOwner = chat.groupAdmin && chat.groupAdmin.toString() === req.user._id.toString();
+    const isAdmin = chat.admins && chat.admins.some(aId => aId.toString() === req.user._id.toString());
+    if (!isOwner && !isAdmin) {
+      res.status(403);
+      throw new Error('Only group admins or the owner can delete this group');
+    }
   }
 
   const { deleteFromCloudinary } = require('../utils/cloudinaryUpload');
@@ -1094,12 +1190,16 @@ const deleteChat = asyncHandler(async (req, res) => {
   }
 
   // Delete the chat and all its messages
+  const participantIds = (chat.users || []).map(u => u.toString());
   await Chat.findByIdAndDelete(req.params.id);
   await Message.deleteMany({ chat: req.params.id });
 
-  if (chat.isPublic) {
-    const io = req.app.get('io');
-    if (io) {
+  const io = req.app.get('io');
+  if (io) {
+    participantIds.forEach((uId) => {
+      io.to(uId).emit('chat_deleted', { chatId: req.params.id.toString() });
+    });
+    if (chat.isPublic) {
       io.emit('public_groups_updated');
     }
   }

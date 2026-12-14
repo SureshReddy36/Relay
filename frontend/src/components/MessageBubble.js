@@ -375,62 +375,72 @@ const MessageBubble = React.memo(function MessageBubble({
       inviteData = JSON.parse(message.content);
     } catch (e) {}
 
-    const isExpired = !!message.inviteAccepted;
+    const isLinkShare = !!inviteData.isLinkShare;
+    const isExpired = !isLinkShare && !!message.inviteAccepted;
+    const resolvedGroupPic = inviteData.groupPicture || useChatStore.getState().chats.find(c => c._id === inviteData.groupId)?.groupPicture || '';
 
     return (
       <View style={[styles.row, isMine ? styles.rowMine : styles.rowTheirs]}>
         <View style={[styles.bubble, styles.inviteBubble]}>
           <View style={styles.inviteHeader}>
-            <Ionicons
-              name={isExpired ? 'people-circle-outline' : 'people-circle'}
-              size={32}
-              color={isExpired ? Colors.dark.muted : Colors.primary}
-            />
-            <Text style={[styles.inviteTitle, isExpired && { color: Colors.dark.muted }]}>
-              Group Invitation
-            </Text>
+            {resolvedGroupPic ? (
+              <Image
+                source={{ uri: resolvedGroupPic }}
+                style={{ width: 42, height: 42, borderRadius: 21, borderWidth: 1.5, borderColor: isExpired ? Colors.dark.muted : Colors.primary }}
+              />
+            ) : (
+              <LinearGradient
+                colors={isExpired ? ['#374151', '#1F2937'] : [Colors.primary, Colors.primaryDark]}
+                style={{ width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' }}
+              >
+                <Text style={{ color: '#FFF', fontSize: 17, fontWeight: '800' }}>
+                  {(inviteData.groupName || 'G').charAt(0).toUpperCase()}
+                </Text>
+              </LinearGradient>
+            )}
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.inviteTitle, isExpired && { color: Colors.dark.muted }]} numberOfLines={1}>
+                {inviteData.groupName || 'Group Invitation'}
+              </Text>
+              {inviteData.groupUsername ? (
+                <Text style={{ color: Colors.primary, fontSize: 12, fontWeight: '600' }} numberOfLines={1}>
+                  @{inviteData.groupUsername}
+                </Text>
+              ) : (
+                <Text style={{ color: Colors.dark.muted, fontSize: 11 }}>
+                  {isLinkShare ? 'Group Invite Link' : 'Group Invitation'}
+                </Text>
+              )}
+            </View>
           </View>
           <Text style={styles.inviteText}>
-            {isMine ? 'You invited them to join ' : 'You have been invited to join '}
-            <Text style={{ fontWeight: '700' }}>{inviteData.groupName}</Text>
+            {isMine
+              ? `You shared ${inviteData.groupName || 'this group'}`
+              : isLinkShare
+                ? `Tap below to preview and join ${inviteData.groupName || 'this group'}.`
+                : `You have been invited to join ${inviteData.groupName || 'this group'}.`}
           </Text>
           {!isMine && (
             <TouchableOpacity
               style={[styles.joinBtn, isExpired && styles.joinBtnExpired]}
               disabled={isExpired}
-              onPress={async () => {
-                const useChatStore = require('../store/useChatStore').default;
-
+              onPress={() => {
                 const existingChat = useChatStore.getState().chats.find(c => c._id === inviteData.groupId);
                 if (existingChat) {
-                  if (showAlert) showAlert('Notice', 'You are already in the group!');
                   navigation.push('ChatRoom', { chat: existingChat });
                   return;
                 }
-
-                try {
-                  const api = require('../services/api').default;
-                  const { data } = await api.put(`/chats/group/${inviteData.groupId}/add`, { userId: undefined });
-                  useChatStore.getState().addChat(data.chat);
-                  navigation.push('ChatRoom', { chat: data.chat });
-                } catch (e) {
-                  const errorMsg = e.response?.data?.message || 'Failed to join group';
-                  if (errorMsg === 'User already in group') {
-                    if (showAlert) showAlert('Notice', 'You are already in the group!');
-                  } else {
-                    if (showAlert) showAlert('Error', errorMsg);
-                  }
-                }
+                navigation.push('GroupPreview', { groupId: inviteData.groupId });
               }}
             >
               <Ionicons
-                name={isExpired ? 'ban-outline' : 'enter-outline'}
+                name={isExpired ? 'ban-outline' : 'eye-outline'}
                 size={15}
                 color="#FFF"
                 style={{ marginRight: 6 }}
               />
               <Text style={styles.joinBtnText}>
-                {isExpired ? 'Link Expired' : 'Join Group'}
+                {isExpired ? 'Link Expired' : 'Preview & Join'}
               </Text>
             </TouchableOpacity>
           )}
@@ -1467,6 +1477,8 @@ const styles = StyleSheet.create({
   },
   inviteBubble: {
     padding: 14,
+    minWidth: 230,
+    backgroundColor: Colors.dark.surface,
     borderWidth: 1,
     borderColor: Colors.primary + '40',
   },

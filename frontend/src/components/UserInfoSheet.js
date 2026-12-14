@@ -132,7 +132,8 @@ export default function UserInfoSheet({ visible, user: initialUser, chat, curren
               await api.delete(`/chats/${chat._id}`);
               useChatStore.getState().removeChat(chat._id);
               onClose();
-              if (navigation && navigation.goBack) navigation.goBack();
+              if (navigation?.canGoBack?.()) navigation.goBack();
+              else if (navigation?.navigate) navigation.navigate('Tabs');
             } catch (e) {
               showAlert('Error', e.message || 'Delete failed');
             }
@@ -422,7 +423,8 @@ export default function UserInfoSheet({ visible, user: initialUser, chat, curren
                               
                               showAlert('Blocked', 'User has been blocked');
                               onClose();
-                              if (navigation && navigation.goBack) navigation.goBack();
+                              if (navigation?.canGoBack?.()) navigation.goBack();
+              else if (navigation?.navigate) navigation.navigate('Tabs');
                             } catch (e) { showAlert('Error', e.message); }
                           }
                         }

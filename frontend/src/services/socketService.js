@@ -194,6 +194,16 @@ const connectSocket = (userId) => {
     useChatStore.getState().updateChat(updatedChat._id, updatedChat);
   });
 
+  socket.on('chat_deleted', ({ chatId }) => {
+    if (!chatId) return;
+    useChatStore.getState().removeChat(chatId);
+  });
+
+  socket.on('chat_cleared', ({ chatId }) => {
+    if (!chatId) return;
+    useChatStore.getState().setMessages(chatId, []);
+  });
+
   socket.on('user_offline', ({ userId, lastSeen }) => {
     // Same as above
   });

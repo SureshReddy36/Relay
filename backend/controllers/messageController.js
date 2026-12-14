@@ -166,8 +166,17 @@ const sendMessage = asyncHandler(async (req, res) => {
   };
 
   if (chat.disappearAfter > 0) {
-    // For entire chat disappearing messages, set expiresAt immediately
+    // For entire chat/group disappearing messages, set expiresAt immediately
     msgData.expiresAt = new Date(Date.now() + chat.disappearAfter * 1000);
+  }
+  if (chat.isGroupChat && Array.isArray(chat.userDisappearSettings) && chat.userDisappearSettings.length > 0) {
+    const nowMs = Date.now();
+    msgData.userExpirations = chat.userDisappearSettings
+      .filter(s => s.user && s.seconds > 0)
+      .map(s => ({
+        user: s.user,
+        expiresAt: new Date(nowMs + s.seconds * 1000),
+      }));
   }
   // We intentionally do NOT set msgData.expiresAt for media disappearing messages (isSelfDestructing).
   // The frontend handles the media countdown and calls /destruct API when viewed.
@@ -199,6 +208,19 @@ const sendMessage = asyncHandler(async (req, res) => {
       if (userSpecificMessage.chat && userSpecificMessage.chat.users) {
         userSpecificMessage.chat.users = userSpecificMessage.chat.users.map(u => sanitizeUser(u, userId));
       }
+      if (Array.isArray(userSpecificMessage.userExpirations)) {
+        const personalExp = userSpecificMessage.userExpirations.find(
+          e => e.user && e.user.toString() === userId.toString()
+        );
+        if (personalExp?.expiresAt) {
+          const personalMs = new Date(personalExp.expiresAt).getTime();
+          const groupMs = userSpecificMessage.expiresAt ? new Date(userSpecificMessage.expiresAt).getTime() : Infinity;
+          if (personalMs < groupMs) {
+            userSpecificMessage.expiresAt = personalExp.expiresAt;
+            userSpecificMessage.isSelfDestructing = true;
+          }
+        }
+      }
       io.to(userId.toString()).emit('new_message', userSpecificMessage);
 
       // Prepare Push Notifications for recipients
@@ -206,6 +228,18 @@ const sendMessage = asyncHandler(async (req, res) => {
         const targetUser = userSpecificMessage.chat?.users?.find(u => (u._id || u).toString() === userId.toString());
         if (targetUser) {
           let pushBody = content || `Sent a ${messageType}`;
+          if (messageType === 'group_invite') {
+            try {
+              const parsed = JSON.parse(content);
+              pushBody = parsed.isLinkShare
+                ? `🔗 Shared group link: ${parsed.groupName || 'Group'}`
+                : `💌 Invited you to join ${parsed.groupName || 'a group'}`;
+            } catch (_) {
+              pushBody = '💌 Group Invitation';
+            }
+          } else if (messageType === 'poll') {
+            pushBody = `📊 Poll: ${msgData.pollData?.question || content || 'Vote now'}`;
+          }
           if (isEncrypted) pushBody = '🔒 Encrypted Message';
           pushBody = pushBody.replace(/[*_~`]/g, '');
           
@@ -352,12 +386,16 @@ const getMessages = asyncHandler(async (req, res) => {
   if (!chat) { res.status(404); throw new Error('Chat not found'); }
   if (!chat.users.some(u => u.toString() === req.user._id.toString())) { res.status(403); throw new Error('Not a member of this chat'); }
 
+  const now = new Date();
   const [messages] = await Promise.all([
     populateMessage(
       Message.find({
         chat: chatId,
         deletedBy: { $ne: req.user._id },
-        $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }],
+        $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }],
+        userExpirations: {
+          $not: { $elemMatch: { user: req.user._id, expiresAt: { $lte: now } } },
+        },
       })
         .sort({ createdAt: -1 })
         .skip((page - 1) * limit)
@@ -376,6 +414,19 @@ const getMessages = asyncHandler(async (req, res) => {
     }
     if (m.chat && m.chat.users) {
       m.chat.users = m.chat.users.map(u => sanitizeUser(u, req.user._id));
+    }
+    if (Array.isArray(m.userExpirations)) {
+      const personalExp = m.userExpirations.find(
+        e => e.user && e.user.toString() === req.user._id.toString()
+      );
+      if (personalExp?.expiresAt) {
+        const personalMs = new Date(personalExp.expiresAt).getTime();
+        const groupMs = m.expiresAt ? new Date(m.expiresAt).getTime() : Infinity;
+        if (personalMs < groupMs) {
+          m.expiresAt = personalExp.expiresAt;
+          m.isSelfDestructing = true;
+        }
+      }
     }
     return m;
   });

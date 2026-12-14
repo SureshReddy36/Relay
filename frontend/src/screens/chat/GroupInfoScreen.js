@@ -8,6 +8,7 @@ import {
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
+import * as Clipboard from 'expo-clipboard';
 import { Colors } from '../../theme/colors';
 import api, { uploadApi } from '../../services/api';
 import useAuthStore from '../../store/useAuthStore';
@@ -89,6 +90,9 @@ export default function GroupInfoScreen({ route, navigation }) {
   const [isBulkRemoving, setIsBulkRemoving] = useState(false);
   const [expandedSection, setExpandedSection] = useState(null);
   const [showShareLinkModal, setShowShareLinkModal] = useState(false);
+  const [shareSearchQuery, setShareSearchQuery] = useState('');
+  const [selectedShareChatIds, setSelectedShareChatIds] = useState([]);
+  const [isSendingBulkLinks, setIsSendingBulkLinks] = useState(false);
   const [sendingLinkIds, setSendingLinkIds] = useState({});
   const [sentLinkIds, setSentLinkIds] = useState({});
 
@@ -224,7 +228,12 @@ export default function GroupInfoScreen({ route, navigation }) {
       // 2. Send the invite message
       await api.post('/messages', {
         chatId: dmChatId,
-        content: JSON.stringify({ groupId: chat._id, groupName: chat.chatName || 'Group' }),
+        content: JSON.stringify({
+          groupId: chat._id,
+          groupName: chat.chatName || 'Group',
+          groupPicture: chat.groupPicture || '',
+          groupUsername: chat.groupUsername || '',
+        }),
         messageType: 'group_invite',
       });
 
@@ -497,25 +506,24 @@ export default function GroupInfoScreen({ route, navigation }) {
 
       {/* Header */}
       <View style={[styles.header, { paddingTop: (insets.top || StatusBar.currentHeight || 0) + 8 }]}>
-        <TouchableOpacity onPress={() => navigation.goBack()} style={{ padding: 4 }}>
+        <TouchableOpacity onPress={() => navigation.canGoBack() ? navigation.goBack() : navigation.navigate('Tabs')} style={{ padding: 4 }}>
           <Ionicons name="close" size={24} color={Colors.dark.text} />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Group Info</Text>
-        {isAdmin && (
+        {chat.joinPrivacy !== 'closed' ? (
           <TouchableOpacity
             style={{ padding: 4 }}
             onPress={() => {
-              setEditName(chat.chatName || '');
-              setEditDesc(chat.groupDescription || '');
-              setEditPrivacy(chat.joinPrivacy || 'anyone');
-              setEditIsPublic(chat.isPublic !== false);
-              setEditAutoAccept(chat.autoAcceptRequests || false);
-              setEditAvatar(null);
-              setShowEditModal(true);
+              setSentLinkIds({});
+              setSelectedShareChatIds([]);
+              setShareSearchQuery('');
+              setShowShareLinkModal(true);
             }}
           >
-            <Ionicons name="pencil-outline" size={20} color={Colors.primary} />
+            <Ionicons name="share-social-outline" size={21} color={Colors.primary} />
           </TouchableOpacity>
+        ) : (
+          <View style={{ width: 29 }} />
         )}
       </View>
 
@@ -551,6 +559,29 @@ export default function GroupInfoScreen({ route, navigation }) {
 
         {/* ── Settings ─────────────────────────────────────────────────── */}
         <Text style={styles.sectionTitle}>Settings</Text>
+
+        {isAdmin && (
+          <View style={[styles.card, { marginBottom: 12, overflow: 'hidden' }]}>
+            <TouchableOpacity
+              style={styles.settingRow}
+              onPress={() => {
+                setEditName(chat.chatName || '');
+                setEditDesc(chat.groupDescription || '');
+                setEditPrivacy(chat.joinPrivacy || 'anyone');
+                setEditIsPublic(chat.isPublic !== false);
+                setEditAutoAccept(chat.autoAcceptRequests || false);
+                setEditAvatar(null);
+                setShowEditModal(true);
+              }}
+            >
+              <View style={[styles.settingIcon, { backgroundColor: Colors.primary + '20' }]}>
+                <Ionicons name="pencil-outline" size={20} color={Colors.primary} />
+              </View>
+              <Text style={[styles.settingLabel, { fontWeight: '700' }]}>Edit Group Info</Text>
+              <Ionicons name="chevron-forward" size={18} color={Colors.dark.muted} />
+            </TouchableOpacity>
+          </View>
+        )}
 
         {/* Category: Media & Appearance */}
         <View style={[styles.card, { marginBottom: 12, overflow: 'hidden' }]}>
@@ -745,35 +776,24 @@ export default function GroupInfoScreen({ route, navigation }) {
         {/* ── Members ───────────────────────────────────────────────────── */}
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingRight: 16, marginTop: 16, marginBottom: 8 }}>
           <Text style={[styles.sectionTitle, { marginTop: 0, marginBottom: 0 }]}>Members — {memberCount} / 50</Text>
-          <View style={{ flexDirection: 'row', gap: 8 }}>
-            {chat.joinPrivacy !== 'closed' && (
-              <TouchableOpacity
-                onPress={() => { setSentLinkIds({}); setShowShareLinkModal(true); }}
+          {isAdmin && (
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <TouchableOpacity 
+                onPress={() => setShowBulkRemoveModal(true)}
+                style={{ flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: Colors.dark.card, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 12, borderWidth: 1, borderColor: Colors.dark.border }}
+              >
+                <Ionicons name="trash-bin-outline" size={14} color="#EF4444" />
+                <Text style={{ color: '#EF4444', fontSize: 13, fontWeight: '700' }}>Manage</Text>
+              </TouchableOpacity>
+              <TouchableOpacity 
+                onPress={() => setShowAddMemberModal(true)}
                 style={{ flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: Colors.primary + '15', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 12 }}
               >
-                <Ionicons name="link-outline" size={14} color={Colors.primary} />
-                <Text style={{ color: Colors.primary, fontSize: 13, fontWeight: '700' }}>Share Link</Text>
+                <Ionicons name="person-add-outline" size={14} color={Colors.primary} />
+                <Text style={{ color: Colors.primary, fontSize: 13, fontWeight: '700' }}>Add</Text>
               </TouchableOpacity>
-            )}
-            {isAdmin && (
-              <>
-                <TouchableOpacity 
-                  onPress={() => setShowBulkRemoveModal(true)}
-                  style={{ flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: Colors.dark.card, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 12, borderWidth: 1, borderColor: Colors.dark.border }}
-                >
-                  <Ionicons name="trash-bin-outline" size={14} color="#EF4444" />
-                  <Text style={{ color: '#EF4444', fontSize: 13, fontWeight: '700' }}>Manage</Text>
-                </TouchableOpacity>
-                <TouchableOpacity 
-                  onPress={() => setShowAddMemberModal(true)}
-                  style={{ flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: Colors.primary + '15', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 12 }}
-                >
-                  <Ionicons name="person-add-outline" size={14} color={Colors.primary} />
-                  <Text style={{ color: Colors.primary, fontSize: 13, fontWeight: '700' }}>Add</Text>
-                </TouchableOpacity>
-              </>
-            )}
-          </View>
+            </View>
+          )}
         </View>
         <View style={styles.membersGridContainer}>
           {sortedMembers.map((member) => {
@@ -815,15 +835,23 @@ export default function GroupInfoScreen({ route, navigation }) {
       <DisappearingMsgSheet
         visible={showDisappear}
         currentSeconds={chat.disappearAfter || 0}
-        onSelect={async (seconds) => {
+        personalSeconds={chat.userDisappearSettings?.find(s => (s.user?._id || s.user)?.toString() === myId?.toString())?.seconds || 0}
+        isGroup={true}
+        isGroupAdmin={isAdmin}
+        onSelect={async (seconds, scope = 'group') => {
           try {
-            const res = await api.put(`/chats/${chat._id}/disappear`, { seconds });
-            setChat(prev => ({ ...prev, disappearAfter: seconds }));
-            useChatStore.getState().updateChat(chat._id, { disappearAfter: seconds });
-            if (res.data && res.data.message) {
-              useChatStore.getState().addMessage(chat._id, res.data.message);
+            const res = await api.put(`/chats/${chat._id}/disappear`, { seconds, scope });
+            if (res.data?.scope === 'personal') {
+              setChat(prev => ({ ...prev, userDisappearSettings: res.data.userDisappearSettings }));
+              useChatStore.getState().updateChat(chat._id, { userDisappearSettings: res.data.userDisappearSettings });
+            } else {
+              setChat(prev => ({ ...prev, disappearAfter: seconds }));
+              useChatStore.getState().updateChat(chat._id, { disappearAfter: seconds });
+              if (res.data && res.data.message) {
+                useChatStore.getState().addMessage(chat._id, res.data.message);
+              }
             }
-          } catch (e) { showAlert('Error', e.message); }
+          } catch (e) { showAlert('Error', e.response?.data?.message || e.message); }
         }}
         onClose={() => setShowDisappear(false)}
       />
@@ -1128,117 +1156,242 @@ export default function GroupInfoScreen({ route, navigation }) {
         </TouchableOpacity>
       </Modal>
 
-      {/* ── Share Group Link to Friends Modal ──────────────────────────── */}
+      {/* ── Share Group Link Modal (Contacts & Groups) ─────────────────── */}
       <Modal visible={showShareLinkModal} transparent animationType="slide" onRequestClose={() => setShowShareLinkModal(false)}>
-        <Pressable style={styles.modalOverlay} onPress={() => setShowShareLinkModal(false)}>
-          <Pressable style={styles.memberSheet} onPress={() => {}}>
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.modalOverlay}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setShowShareLinkModal(false)} />
+          <View style={[styles.memberSheet, { paddingBottom: (insets.bottom || 0) + 20 }]}>
             <View style={styles.editHandle} />
-            <Text style={[styles.memberSheetName, { color: Colors.primary, fontSize: 18, marginBottom: 6 }]}>Send Group Link to Friends</Text>
-            <Text style={{ color: Colors.dark.muted, fontSize: 13, textAlign: 'center', marginBottom: 14 }}>
-              Friends can tap the link to preview and join {chat.chatName}
-            </Text>
+            <Text style={[styles.memberSheetName, { color: Colors.primary, fontSize: 18, marginBottom: 10 }]}>Share Group Link</Text>
+
+            {/* Specified Group Link Pill */}
+            <View style={{
+              flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+              backgroundColor: Colors.dark.input, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10,
+              borderWidth: 1, borderColor: Colors.dark.border, marginBottom: 12, gap: 8,
+            }}>
+              <Ionicons name="link-outline" size={18} color={Colors.primary} />
+              <Text style={{ flex: 1, color: Colors.dark.text, fontSize: 13 }} numberOfLines={1}>
+                {`relay://group/${chat.groupUsername || chat._id}`}
+              </Text>
+              <TouchableOpacity
+                onPress={async () => {
+                  const linkText = `Join **${chat.chatName || 'our group'}**: [[${chat._id}|${chat.chatName || 'Group'}]]`;
+                  await Clipboard.setStringAsync(linkText);
+                  showAlert('Copied', 'Group invite link copied to clipboard!');
+                }}
+                style={{ backgroundColor: Colors.primary + '20', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8 }}
+              >
+                <Text style={{ color: Colors.primary, fontSize: 12, fontWeight: '700' }}>Copy</Text>
+              </TouchableOpacity>
+            </View>
+
+            {/* Search Contacts & Groups */}
+            <View style={[styles.addSearchWrap, { marginBottom: 10 }]}>
+              <Ionicons name="search-outline" size={18} color={Colors.dark.muted} />
+              <TextInput
+                style={styles.addSearchInput}
+                placeholder="Search contacts or groups..."
+                placeholderTextColor={Colors.dark.muted}
+                value={shareSearchQuery}
+                onChangeText={setShareSearchQuery}
+                autoCapitalize="none"
+              />
+              {shareSearchQuery.length > 0 && (
+                <TouchableOpacity onPress={() => setShareSearchQuery('')}>
+                  <Ionicons name="close-circle" size={18} color={Colors.dark.muted} />
+                </TouchableOpacity>
+              )}
+            </View>
 
             {(() => {
               const allChats = useChatStore.getState().chats || [];
               const existingMemberIds = new Set((chat.users || []).map(u => (u._id || u).toString()));
               const botNames = new Set(['mica_bot', 'mars_bot', 'relay_bot', 'mica', 'mars', 'relay']);
-              const friendDMs = allChats
-                .filter(c => !c.isGroupChat)
-                .map(c => {
-                  const friend = (c.users || []).find(u => (u._id || u).toString() !== myId?.toString());
-                  return { dmChat: c, friend };
+              const q = shareSearchQuery.trim().toLowerCase();
+
+              const targets = allChats
+                .filter(c => {
+                  if (!c || !c._id || c._id.toString() === chat._id.toString()) return false;
+                  if (c.isGroupChat) {
+                    const gName = (c.chatName || '').toLowerCase();
+                    const gTag = (c.groupUsername || '').toLowerCase();
+                    return !q || gName.includes(q) || gTag.includes(q);
+                  }
+                  const other = (c.users || []).find(u => (u._id || u).toString() !== myId?.toString());
+                  if (!other || !other._id) return false;
+                  if (other.role === 'system_bot' || botNames.has(other.username?.toLowerCase())) return false;
+                  if (existingMemberIds.has(other._id.toString())) return false;
+                  const dName = (other.displayName || '').toLowerCase();
+                  const uName = (other.username || '').toLowerCase();
+                  return !q || dName.includes(q) || uName.includes(q);
                 })
-                .filter(({ friend }) => {
-                  if (!friend || !friend._id) return false;
-                  if (friend.role === 'system_bot' || botNames.has(friend.username?.toLowerCase())) return false;
-                  return !existingMemberIds.has(friend._id.toString());
+                .map(c => {
+                  if (c.isGroupChat) {
+                    return {
+                      chatId: c._id.toString(),
+                      title: c.chatName || 'Group',
+                      subtitle: c.groupUsername ? `Group • @${c.groupUsername}` : 'Group',
+                      avatar: c.groupPicture,
+                      isGroup: true,
+                    };
+                  }
+                  const other = (c.users || []).find(u => (u._id || u).toString() !== myId?.toString());
+                  return {
+                    chatId: c._id.toString(),
+                    title: other.displayName || other.username,
+                    subtitle: `Contact • @${other.username}`,
+                    avatar: other.profilePicture,
+                    isGroup: false,
+                  };
                 });
 
-              if (friendDMs.length === 0) {
+              if (targets.length === 0) {
                 return (
                   <View style={{ alignItems: 'center', paddingVertical: 28 }}>
-                    <Ionicons name="people-outline" size={38} color={Colors.dark.muted} />
+                    <Ionicons name="chatbubbles-outline" size={38} color={Colors.dark.muted} />
                     <Text style={{ color: Colors.dark.muted, fontSize: 14, marginTop: 10, textAlign: 'center' }}>
-                      No friends available to send the link to.
+                      No contacts or groups found.
                     </Text>
                   </View>
                 );
               }
 
+              const sendLinkToChat = async (targetChatId) => {
+                await api.post('/messages', {
+                  chatId: targetChatId,
+                  content: JSON.stringify({
+                    groupId: chat._id,
+                    groupName: chat.chatName || 'Group',
+                    groupPicture: chat.groupPicture || '',
+                    groupUsername: chat.groupUsername || '',
+                    isLinkShare: true,
+                  }),
+                  messageType: 'group_invite',
+                });
+              };
+
               return (
-                <FlatList
-                  data={friendDMs}
-                  keyExtractor={(item) => item.dmChat._id.toString()}
-                  style={{ maxHeight: 280, marginBottom: 12 }}
-                  renderItem={({ item: { dmChat, friend } }) => {
-                    const fid = friend._id.toString();
-                    const isSending = !!sendingLinkIds[fid];
-                    const isSent = !!sentLinkIds[fid];
-                    return (
-                      <View style={styles.addResultRow}>
-                        {friend.profilePicture ? (
-                          <Image source={{ uri: friend.profilePicture }} style={styles.addResultAvatar} />
-                        ) : (
-                          <LinearGradient colors={[Colors.primary, Colors.primaryDark]} style={styles.addResultAvatar}>
-                            <Text style={{ color: '#FFF', fontWeight: 'bold' }}>
-                              {(friend.displayName || friend.username || '?').charAt(0).toUpperCase()}
-                            </Text>
-                          </LinearGradient>
-                        )}
-                        <View style={{ flex: 1 }}>
-                          <Text style={styles.addResultName}>{friend.displayName || friend.username}</Text>
-                          <Text style={styles.addResultSub}>@{friend.username}</Text>
-                        </View>
+                <>
+                  <FlatList
+                    data={targets}
+                    keyExtractor={(item) => item.chatId}
+                    keyboardShouldPersistTaps="handled"
+                    style={{ maxHeight: 260, marginBottom: 10 }}
+                    renderItem={({ item }) => {
+                      const isSending = !!sendingLinkIds[item.chatId];
+                      const isSent = !!sentLinkIds[item.chatId];
+                      const isSelected = selectedShareChatIds.includes(item.chatId);
+                      return (
                         <TouchableOpacity
-                          style={[styles.addButton, isSent && styles.addButtonInvited]}
-                          disabled={isSending || isSent}
-                          onPress={async () => {
-                            setSendingLinkIds(prev => ({ ...prev, [fid]: true }));
-                            try {
-                              await api.post('/messages', {
-                                chatId: dmChat._id,
-                                content: `Join **${chat.chatName || 'our group'}**: [[${chat._id}|${chat.chatName || 'Group'}]]`,
-                                messageType: 'text',
-                              });
-                              setSentLinkIds(prev => ({ ...prev, [fid]: true }));
-                            } catch (e) {
-                              showAlert('Error', e.response?.data?.message || e.message || 'Failed to send link');
-                            } finally {
-                              setSendingLinkIds(prev => {
-                                const next = { ...prev };
-                                delete next[fid];
-                                return next;
-                              });
-                            }
+                          activeOpacity={0.75}
+                          onPress={() => {
+                            if (isSent) return;
+                            setSelectedShareChatIds(prev =>
+                              prev.includes(item.chatId)
+                                ? prev.filter(id => id !== item.chatId)
+                                : [...prev, item.chatId]
+                            );
                           }}
+                          style={styles.addResultItem}
                         >
-                          {isSending ? (
-                            <ActivityIndicator size="small" color="#FFF" />
-                          ) : isSent ? (
-                            <Text style={{ color: Colors.primary, fontSize: 12, fontWeight: '700' }}>Sent</Text>
+                          <Ionicons
+                            name={isSent || isSelected ? 'checkmark-circle' : 'ellipse-outline'}
+                            size={22}
+                            color={isSent || isSelected ? Colors.primary : Colors.dark.muted}
+                          />
+                          {item.avatar ? (
+                            <Image source={{ uri: item.avatar }} style={styles.addAvatar} />
                           ) : (
-                            <Text style={{ color: '#FFF', fontSize: 12, fontWeight: '700' }}>Send Link</Text>
+                            <LinearGradient colors={[Colors.primary, Colors.primaryDark]} style={styles.addAvatar}>
+                              <Text style={styles.addAvatarInitial}>
+                                {(item.title || '?').charAt(0).toUpperCase()}
+                              </Text>
+                            </LinearGradient>
                           )}
+                          <View style={{ flex: 1 }}>
+                            <Text style={{ color: Colors.dark.text, fontSize: 14, fontWeight: '600' }} numberOfLines={1}>{item.title}</Text>
+                            <Text style={{ color: Colors.dark.muted, fontSize: 12 }} numberOfLines={1}>{item.subtitle}</Text>
+                          </View>
+                          <TouchableOpacity
+                            style={[styles.addButton, isSent && styles.addButtonInvited]}
+                            disabled={isSending || isSent}
+                            onPress={async () => {
+                              setSendingLinkIds(prev => ({ ...prev, [item.chatId]: true }));
+                              try {
+                                await sendLinkToChat(item.chatId);
+                                setSentLinkIds(prev => ({ ...prev, [item.chatId]: true }));
+                                setSelectedShareChatIds(prev => prev.filter(id => id !== item.chatId));
+                              } catch (e) {
+                                showAlert('Error', e.response?.data?.message || e.message || 'Failed to send link');
+                              } finally {
+                                setSendingLinkIds(prev => {
+                                  const next = { ...prev };
+                                  delete next[item.chatId];
+                                  return next;
+                                });
+                              }
+                            }}
+                          >
+                            {isSending ? (
+                              <ActivityIndicator size="small" color="#FFF" />
+                            ) : isSent ? (
+                              <Text style={{ color: Colors.primary, fontSize: 12, fontWeight: '700' }}>Sent</Text>
+                            ) : (
+                              <Text style={{ color: '#FFF', fontSize: 12, fontWeight: '700' }}>Send</Text>
+                            )}
+                          </TouchableOpacity>
                         </TouchableOpacity>
-                      </View>
-                    );
-                  }}
-                />
+                      );
+                    }}
+                  />
+
+                  {selectedShareChatIds.length > 0 && (
+                    <TouchableOpacity
+                      style={[styles.addSearchBtn, { marginBottom: 8 }]}
+                      disabled={isSendingBulkLinks}
+                      onPress={async () => {
+                        setIsSendingBulkLinks(true);
+                        try {
+                          await Promise.all(selectedShareChatIds.map(id => sendLinkToChat(id)));
+                          setSentLinkIds(prev => {
+                            const next = { ...prev };
+                            selectedShareChatIds.forEach(id => { next[id] = true; });
+                            return next;
+                          });
+                          setSelectedShareChatIds([]);
+                        } catch (e) {
+                          showAlert('Error', e.response?.data?.message || e.message || 'Failed to send links');
+                        } finally {
+                          setIsSendingBulkLinks(false);
+                        }
+                      }}
+                    >
+                      {isSendingBulkLinks ? (
+                        <ActivityIndicator color="#FFF" />
+                      ) : (
+                        <Text style={styles.addSearchBtnText}>
+                          Send to Selected ({selectedShareChatIds.length})
+                        </Text>
+                      )}
+                    </TouchableOpacity>
+                  )}
+                </>
               );
             })()}
 
             <TouchableOpacity style={styles.memberSheetCancel} onPress={() => setShowShareLinkModal(false)}>
               <Text style={styles.memberSheetCancelText}>Done</Text>
             </TouchableOpacity>
-          </Pressable>
-        </Pressable>
+          </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* ── Add Member Modal ─────────────────────────────────────────── */}
       <Modal visible={showAddMemberModal} transparent animationType="slide" onRequestClose={closeAddMemberModal}>
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.modalOverlay}>
           <Pressable style={StyleSheet.absoluteFill} onPress={closeAddMemberModal} />
-          <View style={styles.memberSheet}>
+          <View style={[styles.memberSheet, { paddingBottom: (insets.bottom || 0) + 20 }]}>
             <View style={styles.editHandle} />
             <Text style={[styles.memberSheetName, { color: Colors.primary, fontSize: 18, marginBottom: 16 }]}>Add People to Group</Text>
 
