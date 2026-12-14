@@ -98,6 +98,15 @@ const initializeRelayBot = async () => {
 
 const getRelayBotId = () => relayBotId;
 
+const ensureRelayBotId = async () => {
+  if (relayBotId) return relayBotId;
+  await initializeRelayBot();
+  if (relayBotId) return relayBotId;
+  const relay = await User.findOne({ username: 'relay_bot' }).select('_id');
+  if (relay) relayBotId = relay._id;
+  return relayBotId;
+};
+
 const initializeMarsBot = async () => {
   try {
     let mars = await User.findOne({ username: 'mars_bot' });
@@ -151,6 +160,7 @@ module.exports = {
   getMicaBotId,
   initializeRelayBot,
   getRelayBotId,
+  ensureRelayBotId,
   initializeMarsBot,
   getMarsBotId,
   getBotIdStrings,

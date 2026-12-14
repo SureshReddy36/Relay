@@ -119,14 +119,12 @@ app.use(notFound);
 app.use(errorHandler);
 
 // ─── Background Jobs ───────────────────────────────────────────────────────
+// Fast cleanup for short-lived disappearing messages (5s, 10s, 20s, 30s, 24h)
 setInterval(async () => {
   try {
     const Message = require('./models/Message');
-    const Story = require('./models/Story');
-    const { deleteFromCloudinary } = require('./utils/cloudinaryUpload');
     const { deleteMessagePermanently } = require('./utils/messageCleanup');
 
-    // ── 1. Expired disappearing messages ────────────────────────────────────
     const expiredMessages = await Message.find({
       expiresAt: { $lte: new Date() },
       deletedForEveryone: { $ne: true }
@@ -142,25 +140,36 @@ setInterval(async () => {
       });
     }
 
-    // ── 2. Expired stories (24h) — delete media from Cloudinary then remove DB doc ──
+    if (expiredMessages.length) {
+      console.log(`[Cleanup] Removed ${expiredMessages.length} expired message(s)`);
+    }
+  } catch (err) {
+    console.error('Message cleanup job error:', err);
+  }
+}, 5 * 1000); // Run every 5 seconds
+
+// Story cleanup (24h stories)
+setInterval(async () => {
+  try {
+    const Story = require('./models/Story');
+    const { deleteFromCloudinary } = require('./utils/cloudinaryUpload');
+
     const expiredStories = await Story.find({ expiresAt: { $lte: new Date() } });
 
     for (const story of expiredStories) {
-      // Delete media from Cloudinary
       const publicId = story.mediaPublicId || story.mediaUrl;
       if (publicId) {
-        await deleteFromCloudinary(publicId); // auto-detects image/video/raw
+        await deleteFromCloudinary(publicId);
       }
-      // Notify all connected clients so story rings & grids update immediately
       io.emit('story_expired', { storyId: story._id, userId: story.user });
       await story.deleteOne();
     }
 
-    if (expiredMessages.length || expiredStories.length) {
-      console.log(`[Cleanup] Removed ${expiredMessages.length} message(s) and ${expiredStories.length} story/stories`);
+    if (expiredStories.length) {
+      console.log(`[Cleanup] Removed ${expiredStories.length} story/stories`);
     }
   } catch (err) {
-    console.error('Cleanup job error:', err);
+    console.error('Story cleanup job error:', err);
   }
 }, 60 * 1000); // Run every 60 seconds
 

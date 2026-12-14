@@ -20,7 +20,8 @@ import { Colors } from '../theme/colors';
 import { CHAT_THEMES, GROUP_THEMES } from './ThemeSelectSheet';
 import VerifiedBadge, { isVerifiedBot } from './VerifiedBadge';
 import { useAlert } from './CustomAlert';
-import EmojiPicker from 'rn-emoji-keyboard';
+import { SafeEmojiModal } from './SafeEmojiPicker';
+import useChatStore from '../store/useChatStore';
 
 import { useAudioPlayer, useAudioPlayerStatus, setAudioModeAsync } from 'expo-audio';
 import { useNavigation } from '@react-navigation/native';
@@ -183,15 +184,18 @@ const MessageBubble = React.memo(function MessageBubble({
   useEffect(() => {
     // Don't start timer if message is already gone or is not self-destructing
     if (message.deletedForEveryone || !message.isSelfDestructing || !message.expiresAt) return;
-    
+
+    const chatId = message.chat?._id || message.chat;
     const initial = getSecondsLeft();
     if (initial <= 0) {
-      // Already expired — mark as disappeared locally (don't call onDelete which purges)
+      if (chatId && message._id) {
+        useChatStore.getState().purgeMessage(chatId, message._id);
+      }
       return;
     }
-    
+
     setTimeLeft(initial);
-    
+
     const interval = setInterval(() => {
       if (message.deletedForEveryone) {
         clearInterval(interval);
@@ -200,8 +204,9 @@ const MessageBubble = React.memo(function MessageBubble({
       const remaining = getSecondsLeft();
       if (remaining <= 0) {
         clearInterval(interval);
-        // Only call onDelete for the sender's own copy (timer-based auto-expiry)
-        onDelete?.(message._id, 'me');
+        if (chatId && message._id) {
+          useChatStore.getState().purgeMessage(chatId, message._id);
+        }
       } else {
         setTimeLeft(remaining);
       }
@@ -209,6 +214,10 @@ const MessageBubble = React.memo(function MessageBubble({
 
     return () => clearInterval(interval);
   }, [message.expiresAt, message.deletedForEveryone, message.isSelfDestructing]);
+
+  if (!message.deletedForEveryone && message.isSelfDestructing && message.expiresAt && new Date(message.expiresAt).getTime() <= Date.now()) {
+    return null;
+  }
 
   const senderId = message.sender?._id?.toString() || message.sender?.toString();
   const currentUserId = currentUser?._id?.toString();
@@ -1066,7 +1075,10 @@ const MessageBubble = React.memo(function MessageBubble({
                     </TouchableOpacity>
                   ))}
                   <TouchableOpacity
-                    onPress={() => { setShowActions(false); setShowEmojiPicker(true); }}
+                    onPress={() => {
+                      setShowActions(false);
+                      setTimeout(() => setShowEmojiPicker(true), 150);
+                    }}
                     style={[styles.emojiBtn, { backgroundColor: Colors.dark.card, borderRadius: 20, alignItems: 'center', justifyContent: 'center', width: 40, height: 40 }]}
                   >
                     <Ionicons name="add" size={24} color={Colors.dark.text} />
@@ -1170,25 +1182,12 @@ const MessageBubble = React.memo(function MessageBubble({
         </Pressable>
       </Modal>
 
-      <EmojiPicker 
-        open={showEmojiPicker} 
-        onClose={() => setShowEmojiPicker(false)} 
-        onEmojiSelected={(emojiObject) => { 
-          onReact?.(message._id, emojiObject.emoji); 
-          setShowEmojiPicker(false); 
-        }} 
-        theme={{
-          backdrop: '#16161888',
-          knob: Colors.dark.border,
-          container: Colors.dark.bg,
-          header: Colors.dark.text,
-          skinTonesContainer: Colors.dark.card,
-          category: {
-            icon: Colors.dark.muted,
-            iconActive: Colors.primary,
-            container: Colors.dark.card,
-            containerActive: Colors.primary + '20',
-          },
+      <SafeEmojiModal
+        open={showEmojiPicker}
+        onClose={() => setShowEmojiPicker(false)}
+        onEmojiSelected={(emojiObject) => {
+          onReact?.(message._id, emojiObject.emoji);
+          setShowEmojiPicker(false);
         }}
       />
     </>

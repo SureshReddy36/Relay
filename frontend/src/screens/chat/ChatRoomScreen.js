@@ -20,7 +20,7 @@ import {
   setAudioModeAsync,
 } from 'expo-audio';
 import { VideoView, useVideoPlayer } from 'expo-video';
-import { EmojiKeyboard } from 'rn-emoji-keyboard';
+import { SafeEmojiKeyboard } from '../../components/SafeEmojiPicker';
 
 import useChatStore from '../../store/useChatStore';
 import useAuthStore from '../../store/useAuthStore';
@@ -1200,7 +1200,7 @@ export default function ChatRoomScreen({ route, navigation }) {
 
               <View style={{ flex: 1 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                  <Text style={[styles.headerName, { flexShrink: 1 }]} numberOfLines={1}>{headerName}</Text>
+                  <Text style={[styles.headerName, { flexGrow: 0, flexShrink: 1 }]} numberOfLines={1}>{headerName}</Text>
                   {!chat.isGroupChat && isVerifiedBot(otherUser) && <VerifiedBadge size={15} />}
                 </View>
                 {statusText && (
@@ -1538,27 +1538,9 @@ export default function ChatRoomScreen({ route, navigation }) {
                 </TouchableOpacity>
                 <Text style={{ color: '#FFF', fontSize: 16, fontWeight: 'bold', marginLeft: 15 }}>Emojis</Text>
               </View>
-              <EmojiKeyboard
+              <SafeEmojiKeyboard
                 onEmojiSelected={(emoji) => {
                   setText(prev => prev + emoji.emoji);
-                }}
-                allowMultipleSelections={true}
-                theme={{
-                  container: '#1A1A24',
-                  header: '#FFFFFF',
-                  skinTonesContainer: '#2A2A35',
-                  category: {
-                    icon: '#666666',
-                    iconActive: '#2DD4BF',
-                    container: '#2A2A35',
-                    containerActive: '#2A2A35',
-                  },
-                  search: {
-                    background: '#2A2A35',
-                    text: '#FFFFFF',
-                    placeholder: '#666666',
-                    icon: '#666666',
-                  }
                 }}
               />
             </View>
@@ -2004,7 +1986,7 @@ const styles = StyleSheet.create({
     borderWidth: 1.5, borderColor: Colors.dark.card,
     alignItems: 'center', justifyContent: 'center',
   },
-  headerName: { fontSize: 16, fontWeight: '700', color: '#FFF', flex: 1 },
+  headerName: { fontSize: 16, fontWeight: '700', color: '#FFF' },
   headerStatusRow: { flexDirection: 'row', alignItems: 'center', marginTop: 1 },
   headerDisappearIcon: { marginRight: 4 },
   headerStatus: { fontSize: 12 },

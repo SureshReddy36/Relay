@@ -528,7 +528,7 @@ const addToGroup = asyncHandler(async (req, res) => {
   const sysMsg = await Message.create({
     sender: req.user._id,
     chat: chat._id,
-    content: `${req.user.username} joined the group`,
+    content: `${req.user.displayName || req.user.username} joined the group`,
     isSystemMessage: true,
     messageType: 'system',
   });

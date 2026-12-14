@@ -357,6 +357,7 @@ const getMessages = asyncHandler(async (req, res) => {
       Message.find({
         chat: chatId,
         deletedBy: { $ne: req.user._id },
+        $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }],
       })
         .sort({ createdAt: -1 })
         .skip((page - 1) * limit)

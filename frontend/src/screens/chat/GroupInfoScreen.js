@@ -88,6 +88,9 @@ export default function GroupInfoScreen({ route, navigation }) {
   const [selectedForRemoval, setSelectedForRemoval] = useState([]);
   const [isBulkRemoving, setIsBulkRemoving] = useState(false);
   const [expandedSection, setExpandedSection] = useState(null);
+  const [showShareLinkModal, setShowShareLinkModal] = useState(false);
+  const [sendingLinkIds, setSendingLinkIds] = useState({});
+  const [sentLinkIds, setSentLinkIds] = useState({});
 
   const toggleSection = (sectionName) => {
     setExpandedSection(prev => prev === sectionName ? null : sectionName);
@@ -214,19 +217,19 @@ export default function GroupInfoScreen({ route, navigation }) {
 
     setAddingUserIds(prev => ({ ...prev, [uid]: true }));
     try {
-      // Add user to invited list on backend
-      const { data: inviteData } = await api.put(`/chats/group/${chat._id}/invite`, { userId: uid });
-
-      // Get/create DM chat to send the invite message
+      // 1. Get/create DM chat first (enforces friend/DM permissions before marking invited)
       const { data: chatData } = await api.post('/chats', { userId: uid });
       const dmChatId = chatData.chat._id;
 
-      // Send the invite message
+      // 2. Send the invite message
       await api.post('/messages', {
         chatId: dmChatId,
         content: JSON.stringify({ groupId: chat._id, groupName: chat.chatName || 'Group' }),
         messageType: 'group_invite',
       });
+
+      // 3. Add user to invited list on backend only after DM invite succeeds
+      const { data: inviteData } = await api.put(`/chats/group/${chat._id}/invite`, { userId: uid });
 
       setInvitedUserIds(prev => ({ ...prev, [uid]: true }));
       const nextInvitedUsers = inviteData?.invitedUsers || [...(chat.invitedUsers || []), uid];
@@ -742,24 +745,35 @@ export default function GroupInfoScreen({ route, navigation }) {
         {/* ── Members ───────────────────────────────────────────────────── */}
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingRight: 16, marginTop: 16, marginBottom: 8 }}>
           <Text style={[styles.sectionTitle, { marginTop: 0, marginBottom: 0 }]}>Members — {memberCount} / 50</Text>
-          {isAdmin && (
-            <View style={{ flexDirection: 'row', gap: 10 }}>
-              <TouchableOpacity 
-                onPress={() => setShowBulkRemoveModal(true)}
-                style={{ flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: Colors.dark.card, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 12, borderWidth: 1, borderColor: Colors.dark.border }}
-              >
-                <Ionicons name="trash-bin-outline" size={14} color="#EF4444" />
-                <Text style={{ color: '#EF4444', fontSize: 13, fontWeight: '700' }}>Manage</Text>
-              </TouchableOpacity>
-              <TouchableOpacity 
-                onPress={() => setShowAddMemberModal(true)}
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            {chat.joinPrivacy !== 'closed' && (
+              <TouchableOpacity
+                onPress={() => { setSentLinkIds({}); setShowShareLinkModal(true); }}
                 style={{ flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: Colors.primary + '15', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 12 }}
               >
-                <Ionicons name="person-add-outline" size={14} color={Colors.primary} />
-                <Text style={{ color: Colors.primary, fontSize: 13, fontWeight: '700' }}>Add</Text>
+                <Ionicons name="link-outline" size={14} color={Colors.primary} />
+                <Text style={{ color: Colors.primary, fontSize: 13, fontWeight: '700' }}>Share Link</Text>
               </TouchableOpacity>
-            </View>
-          )}
+            )}
+            {isAdmin && (
+              <>
+                <TouchableOpacity 
+                  onPress={() => setShowBulkRemoveModal(true)}
+                  style={{ flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: Colors.dark.card, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 12, borderWidth: 1, borderColor: Colors.dark.border }}
+                >
+                  <Ionicons name="trash-bin-outline" size={14} color="#EF4444" />
+                  <Text style={{ color: '#EF4444', fontSize: 13, fontWeight: '700' }}>Manage</Text>
+                </TouchableOpacity>
+                <TouchableOpacity 
+                  onPress={() => setShowAddMemberModal(true)}
+                  style={{ flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: Colors.primary + '15', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 12 }}
+                >
+                  <Ionicons name="person-add-outline" size={14} color={Colors.primary} />
+                  <Text style={{ color: Colors.primary, fontSize: 13, fontWeight: '700' }}>Add</Text>
+                </TouchableOpacity>
+              </>
+            )}
+          </View>
         </View>
         <View style={styles.membersGridContainer}>
           {sortedMembers.map((member) => {
@@ -1114,9 +1128,115 @@ export default function GroupInfoScreen({ route, navigation }) {
         </TouchableOpacity>
       </Modal>
 
+      {/* ── Share Group Link to Friends Modal ──────────────────────────── */}
+      <Modal visible={showShareLinkModal} transparent animationType="slide" onRequestClose={() => setShowShareLinkModal(false)}>
+        <Pressable style={styles.modalOverlay} onPress={() => setShowShareLinkModal(false)}>
+          <Pressable style={styles.memberSheet} onPress={() => {}}>
+            <View style={styles.editHandle} />
+            <Text style={[styles.memberSheetName, { color: Colors.primary, fontSize: 18, marginBottom: 6 }]}>Send Group Link to Friends</Text>
+            <Text style={{ color: Colors.dark.muted, fontSize: 13, textAlign: 'center', marginBottom: 14 }}>
+              Friends can tap the link to preview and join {chat.chatName}
+            </Text>
+
+            {(() => {
+              const allChats = useChatStore.getState().chats || [];
+              const existingMemberIds = new Set((chat.users || []).map(u => (u._id || u).toString()));
+              const botNames = new Set(['mica_bot', 'mars_bot', 'relay_bot', 'mica', 'mars', 'relay']);
+              const friendDMs = allChats
+                .filter(c => !c.isGroupChat)
+                .map(c => {
+                  const friend = (c.users || []).find(u => (u._id || u).toString() !== myId?.toString());
+                  return { dmChat: c, friend };
+                })
+                .filter(({ friend }) => {
+                  if (!friend || !friend._id) return false;
+                  if (friend.role === 'system_bot' || botNames.has(friend.username?.toLowerCase())) return false;
+                  return !existingMemberIds.has(friend._id.toString());
+                });
+
+              if (friendDMs.length === 0) {
+                return (
+                  <View style={{ alignItems: 'center', paddingVertical: 28 }}>
+                    <Ionicons name="people-outline" size={38} color={Colors.dark.muted} />
+                    <Text style={{ color: Colors.dark.muted, fontSize: 14, marginTop: 10, textAlign: 'center' }}>
+                      No friends available to send the link to.
+                    </Text>
+                  </View>
+                );
+              }
+
+              return (
+                <FlatList
+                  data={friendDMs}
+                  keyExtractor={(item) => item.dmChat._id.toString()}
+                  style={{ maxHeight: 280, marginBottom: 12 }}
+                  renderItem={({ item: { dmChat, friend } }) => {
+                    const fid = friend._id.toString();
+                    const isSending = !!sendingLinkIds[fid];
+                    const isSent = !!sentLinkIds[fid];
+                    return (
+                      <View style={styles.addResultRow}>
+                        {friend.profilePicture ? (
+                          <Image source={{ uri: friend.profilePicture }} style={styles.addResultAvatar} />
+                        ) : (
+                          <LinearGradient colors={[Colors.primary, Colors.primaryDark]} style={styles.addResultAvatar}>
+                            <Text style={{ color: '#FFF', fontWeight: 'bold' }}>
+                              {(friend.displayName || friend.username || '?').charAt(0).toUpperCase()}
+                            </Text>
+                          </LinearGradient>
+                        )}
+                        <View style={{ flex: 1 }}>
+                          <Text style={styles.addResultName}>{friend.displayName || friend.username}</Text>
+                          <Text style={styles.addResultSub}>@{friend.username}</Text>
+                        </View>
+                        <TouchableOpacity
+                          style={[styles.addButton, isSent && styles.addButtonInvited]}
+                          disabled={isSending || isSent}
+                          onPress={async () => {
+                            setSendingLinkIds(prev => ({ ...prev, [fid]: true }));
+                            try {
+                              await api.post('/messages', {
+                                chatId: dmChat._id,
+                                content: `Join **${chat.chatName || 'our group'}**: [[${chat._id}|${chat.chatName || 'Group'}]]`,
+                                messageType: 'text',
+                              });
+                              setSentLinkIds(prev => ({ ...prev, [fid]: true }));
+                            } catch (e) {
+                              showAlert('Error', e.response?.data?.message || e.message || 'Failed to send link');
+                            } finally {
+                              setSendingLinkIds(prev => {
+                                const next = { ...prev };
+                                delete next[fid];
+                                return next;
+                              });
+                            }
+                          }}
+                        >
+                          {isSending ? (
+                            <ActivityIndicator size="small" color="#FFF" />
+                          ) : isSent ? (
+                            <Text style={{ color: Colors.primary, fontSize: 12, fontWeight: '700' }}>Sent</Text>
+                          ) : (
+                            <Text style={{ color: '#FFF', fontSize: 12, fontWeight: '700' }}>Send Link</Text>
+                          )}
+                        </TouchableOpacity>
+                      </View>
+                    );
+                  }}
+                />
+              );
+            })()}
+
+            <TouchableOpacity style={styles.memberSheetCancel} onPress={() => setShowShareLinkModal(false)}>
+              <Text style={styles.memberSheetCancelText}>Done</Text>
+            </TouchableOpacity>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
       {/* ── Add Member Modal ─────────────────────────────────────────── */}
       <Modal visible={showAddMemberModal} transparent animationType="slide" onRequestClose={closeAddMemberModal}>
-        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.modalOverlay}>
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.modalOverlay}>
           <Pressable style={StyleSheet.absoluteFill} onPress={closeAddMemberModal} />
           <View style={styles.memberSheet}>
             <View style={styles.editHandle} />

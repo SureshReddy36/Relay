@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, StyleSheet,
-  ScrollView, Alert, ActivityIndicator, Image,
+  ScrollView, Alert, ActivityIndicator, Image, KeyboardAvoidingView, Platform,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
@@ -100,6 +100,11 @@ export default function NewChatScreen({ navigation }) {
 
   return (
     <LinearGradient colors={['#0A0A0F', '#1A1A2E']} style={{ flex: 1 }}>
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        keyboardVerticalOffset={Platform.OS === 'ios' ? 90 : 80}
+      >
       {/* Search bar with button */}
       <View style={styles.searchWrap}>
         <Ionicons name="search-outline" size={20} color={Colors.dark.muted} />
@@ -122,7 +127,10 @@ export default function NewChatScreen({ navigation }) {
 
       {/* Search button removed for auto-search behavior */}
 
-      <ScrollView>
+      <ScrollView
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{ flexGrow: 1, paddingBottom: 24 }}
+      >
         {results.map(user => {
           const isFriend = currentUser.friends?.some(f => (f._id || f).toString() === user._id.toString());
           const hasSentRequest = currentUser.sentRequests?.some(r => r.toString() === user._id.toString());
@@ -207,6 +215,7 @@ export default function NewChatScreen({ navigation }) {
           </View>
         )}
       </ScrollView>
+      </KeyboardAvoidingView>
     </LinearGradient>
   );
 }

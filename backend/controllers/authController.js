@@ -4,7 +4,7 @@ const User = require('../models/User');
 const Chat = require('../models/Chat');
 const Message = require('../models/Message');
 const BotManager = require('../utils/BotManager');
-const { getMicaBotId, getRelayBotId } = require('../utils/botHelper');
+const { getMicaBotId, getRelayBotId, ensureRelayBotId } = require('../utils/botHelper');
 const { uploadToCloudinary } = require('../utils/cloudinaryUpload');
 
 const crypto = require('crypto');
@@ -86,15 +86,16 @@ const signup = asyncHandler(async (req, res) => {
     devices: [{ deviceId: sessionId, deviceName, lastActive: Date.now() }]
   });
 
-  const relayBotId = getRelayBotId();
-  if (relayBotId) {
-    const relayChat = await Chat.create({
-      isGroupChat: false,
-      users: [user._id, relayBotId],
-      disappearAfter: 0,
-    });
-    
-    const welcomeMsg = `🚀 **WELCOME TO RELAY V1.0** 🚀
+  try {
+    const relayBotId = await ensureRelayBotId();
+    if (relayBotId) {
+      const relayChat = await Chat.create({
+        isGroupChat: false,
+        users: [user._id, relayBotId],
+        disappearAfter: 0,
+      });
+
+      const welcomeMsg = `🚀 **WELCOME TO RELAY V1.0** 🚀
 
 We are thrilled to officially welcome you to Relay — the lightning-fast, ultra-secure messaging platform. We've packed this release with incredible features. Here is your official patch note guide to everything you can do:
 
@@ -120,8 +121,14 @@ Even if your app is completely closed, our native background engine ensures you 
 Go to Settings to fine-tune your visibility. Hide your Last Seen, Profile Picture, or Read Receipts whenever you want.
 
 We hope you love using Relay as much as we loved building it. Enjoy chatting!`;
-    
-    await BotManager.sendCustomMessage(relayChat, null, relayBotId, welcomeMsg, 'text');
+
+      const io = req.app.get('io');
+      await BotManager.sendCustomMessage(relayChat, io, relayBotId, welcomeMsg, 'text');
+    } else {
+      console.warn('⚠️ Relay Bot ID unavailable during signup; welcome message skipped.');
+    }
+  } catch (welcomeErr) {
+    console.error('❌ Failed to send Relay welcome message:', welcomeErr);
   }
 
   res.status(201).json({
@@ -203,7 +210,7 @@ const login = asyncHandler(async (req, res) => {
   await user.save({ validateBeforeSave: false });
 
   // Send a security notification from Relay (Hardcoded text, zero Groq API usage)
-  let relayId = getRelayBotId();
+  let relayId = await ensureRelayBotId();
   if (relayId && user._id.toString() !== relayId.toString()) {
     try {
       let chat = await Chat.findOne({
